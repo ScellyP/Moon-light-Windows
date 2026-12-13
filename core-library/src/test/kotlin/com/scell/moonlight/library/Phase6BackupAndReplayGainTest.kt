@@ -1,6 +1,8 @@
 package com.scell.moonlight.library
 
 import com.scell.moonlight.model.AppSettings
+import com.scell.moonlight.model.Playlist
+import com.scell.moonlight.model.PlaylistSong
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -138,6 +140,36 @@ class Phase6BackupAndReplayGainTest {
         } finally {
             srcRoot.deleteRecursively()
             dstRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sharePlaylistZipPacksTracksAndManifestIntoDownloads() {
+        val root = Files.createTempDirectory("moonlight-share-root").toFile()
+        val downloads = Files.createTempDirectory("moonlight-share-dl").toFile()
+        try {
+            val songsDir = File(root, "Songs").apply { mkdirs() }
+            val track1 = File(songsDir, "One.mp3").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            val track2 = File(songsDir, "Two.mp3").apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+            val lib = SongLibrary(root)
+            assertTrue(lib.create("Chill Mix"))
+            assertTrue(lib.addSong("Chill Mix", "Songs/One.mp3", "One", track1.length()))
+            assertTrue(lib.addSong("Chill Mix", "Songs/Two.mp3", "Two", track2.length()))
+            val pl: Playlist = lib.readPlaylists().single()
+
+            val res = BackupManager.sharePlaylistZip(root, pl, downloads).getOrThrow()
+            assertEquals("Chill Mix", res.playlistName)
+            assertEquals(2, res.songCount)
+            assertTrue(res.archive.isFile)
+            assertEquals("Chill Mix.zip", res.archive.name)
+            assertEquals(downloads.canonicalPath, res.archive.parentFile.canonicalPath)
+
+            // Second export avoids overwriting existing file
+            val res2 = BackupManager.sharePlaylistZip(root, pl, downloads).getOrThrow()
+            assertEquals("Chill Mix (2).zip", res2.archive.name)
+        } finally {
+            root.deleteRecursively()
+            downloads.deleteRecursively()
         }
     }
 }

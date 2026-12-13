@@ -12,6 +12,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import com.scell.moonlight.library.CoverTint
 import com.scell.moonlight.model.AppSettings
 import kotlinx.coroutines.Dispatchers
@@ -103,11 +104,19 @@ fun rememberDesktopTint(
         settings.lightMode -> LightSpotifyTint
         coverPalette != null -> {
             val p = coverPalette!!
-            DefaultSpotifyTint.copy(
-                headerWash = Color(p.bgArgb),
-                accent = Color(p.accentArgb),
+            val bg = Color(p.bgArgb)
+            val acc = Color(p.accentArgb)
+            DesktopTint(
+                frameBg = lerp(Color.Black, bg, 0.55f),
+                panelBg = bg,
+                cardBg = lerp(bg, Color.White, 0.055f),
+                hoverBg = lerp(bg, Color.White, 0.11f),
+                text = Color(p.textArgb),
+                muted = Color(p.mutedArgb),
+                accent = acc,
                 accentStrong = Color(p.accentStrongArgb),
                 accentInk = Color(p.accentInkArgb),
+                headerWash = lerp(bg, acc, 0.24f),
             )
         }
         else -> DefaultSpotifyTint

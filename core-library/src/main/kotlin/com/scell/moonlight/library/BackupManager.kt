@@ -1,5 +1,6 @@
 package com.scell.moonlight.library
 
+import com.scell.moonlight.model.Playlist
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -46,9 +47,116 @@ object BackupManager {
         val restoredComposeSettings: Boolean,
     )
 
-    fun defaultBackupFile(downloadsDir: File = File(System.getProperty("user.home"), "Downloads")): File {
+    data class SharePlaylistResult(
+        val archive: File,
+        val playlistName: String,
+        val songCount: Int,
+    )
+
+    fun defaultDownloadsDir(): File = File(System.getProperty("user.home"), "Downloads")
+
+    fun uniqueDownloadFile(
+        baseName: String,
+        extension: String,
+        downloadsDir: File = defaultDownloadsDir(),
+    ): File {
+        downloadsDir.mkdirs()
+        val ext = extension.trimStart('.')
+        val safeBase = baseName
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+"), "_")
+            .trim(' ', '.')
+            .ifBlank { "playlist" }
+            .take(80)
+        var dest = File(downloadsDir, if (ext.isEmpty()) safeBase else "$safeBase.$ext")
+        var suffix = 2
+        while (dest.exists()) {
+            dest = File(
+                downloadsDir,
+                if (ext.isEmpty()) "$safeBase ($suffix)" else "$safeBase ($suffix).$ext",
+            )
+            suffix++
+        }
+        return dest
+    }
+
+    fun defaultBackupFile(downloadsDir: File = defaultDownloadsDir()): File {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         return File(downloadsDir, "moonlight-backup-$stamp.zip")
+    }
+
+    fun sharePlaylistZip(
+        libraryRoot: File,
+        playlist: Playlist,
+        downloadsDir: File = defaultDownloadsDir(),
+        onProgress: (String) -> Unit = {},
+    ): Result<SharePlaylistResult> {
+        return try {
+            val lib = SongLibrary(libraryRoot)
+            val resolvedSongs = playlist.songs.mapNotNull { ps ->
+                lib.fileFor(ps.ref)?.takeIf { it.isFile }
+            }.distinctBy { it.canonicalPath }
+
+            if (resolvedSongs.isEmpty()) {
+                return Result.failure(IllegalStateException("No local songs found in \"${playlist.name}\"."))
+            }
+
+            val dest = uniqueDownloadFile(playlist.name, "zip", downloadsDir)
+            val tmp = File(downloadsDir, ".${dest.name}.tmp")
+
+            val createdAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date())
+
+            val manifest = JSONObject()
+                .put("app", "Moonlight")
+                .put("format", "moonlight-playlist-zip")
+                .put("version", 1)
+                .put("playlistId", playlist.id)
+                .put("playlistName", playlist.name)
+                .put("songCount", resolvedSongs.size)
+                .put("createdAt", createdAt)
+
+            val playlistFile = File(File(libraryRoot, "playlists"), "${playlist.id}.json")
+            val coverFile = File(File(libraryRoot, "playlist-covers"), "${playlist.id}.jpg")
+                .takeIf { it.isFile }
+                ?: File(File(libraryRoot, "playlist-covers"), "${playlist.id}.png").takeIf { it.isFile }
+
+            val usedSongNames = HashSet<String>()
+            ZipOutputStream(FileOutputStream(tmp).buffered()).use { zos ->
+                zos.setLevel(1)
+                zos.putNextEntry(ZipEntry("share-manifest.json"))
+                zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                for ((idx, song) in resolvedSongs.withIndex()) {
+                    if (idx % 5 == 0) onProgress("Packing ${idx + 1}/${resolvedSongs.size}: ${song.name}...")
+                    var entryFileName = song.name
+                    var n = 2
+                    while (!usedSongNames.add(entryFileName.lowercase(Locale.ROOT))) {
+                        val stem = song.nameWithoutExtension
+                        val ext = song.extension
+                        entryFileName = if (ext.isNotEmpty()) "$stem ($n).$ext" else "$stem ($n)"
+                        n++
+                    }
+                    writeFileEntry(zos, "songs/$entryFileName", song)
+                }
+
+                if (playlistFile.isFile) {
+                    writeFileEntry(zos, "playlists/${playlistFile.name}", playlistFile)
+                }
+                if (coverFile != null) {
+                    writeFileEntry(zos, "playlist-covers/${coverFile.name}", coverFile)
+                }
+            }
+
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            Result.success(SharePlaylistResult(dest, playlist.name, resolvedSongs.size))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     fun createBackup(

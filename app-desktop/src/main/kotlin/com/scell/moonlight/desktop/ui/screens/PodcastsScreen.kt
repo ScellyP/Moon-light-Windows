@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.state.rememberRemoteCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.desktop.ui.components.formatTime
+import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import com.scell.moonlight.network.PodcastStore
 import java.io.File
 import java.text.SimpleDateFormat
@@ -134,7 +135,7 @@ fun PodcastsScreen(
                 onValueChange = { channelInput = it },
                 label = { Text("YouTube @handle, channel URL, or UC... ID") },
                 singleLine = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).trackTextInputFocus(),
             )
             Button(
                 enabled = !busy && channelInput.isNotBlank() && channels.size < PodcastStore.MAX_CHANNELS,

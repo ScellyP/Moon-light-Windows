@@ -30,8 +30,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -158,19 +156,19 @@ fun FullscreenNowPlaying(
             }
 
             Column(modifier = Modifier.fillMaxWidth()) {
-                Slider(
-                    value = shownFraction,
+                SpotifyTrackSlider(
+                    value = if (track != null) shownFraction else 0f,
                     enabled = track != null,
+                    activeColor = tint.accent,
+                    inactiveColor = tint.hoverBg,
+                    thumbColor = tint.text,
+                    alwaysShowThumb = true,
                     onValueChange = { scrubbing = true; scrubFraction = it },
                     onValueChangeFinished = {
                         scrubbing = false
                         onSeekTo((scrubFraction * durMs).toLong())
                     },
-                    colors = SliderDefaults.colors(
-                        thumbColor = tint.text,
-                        activeTrackColor = tint.accent,
-                        inactiveTrackColor = tint.hoverBg,
-                    ),
+                    modifier = Modifier.fillMaxWidth().height(20.dp),
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatTime(shownPosMs), color = tint.muted, fontSize = 12.sp)

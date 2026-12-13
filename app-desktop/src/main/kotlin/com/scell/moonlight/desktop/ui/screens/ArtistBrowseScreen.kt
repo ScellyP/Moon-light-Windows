@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.state.rememberRemoteCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import com.scell.moonlight.network.YtMusicBrowse
 import kotlinx.coroutines.launch
 
@@ -190,7 +191,7 @@ fun ArtistBrowseScreen(
                         onValueChange = { playlistTargetName = it },
                         label = { Text("Add downloaded to playlist (optional)") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).trackTextInputFocus(),
                     )
                     val chosen = tracks.filter { it.videoId in selectedVideoIds }
                     Button(

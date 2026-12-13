@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.downloader.DownloadEngine
 import com.scell.moonlight.desktop.downloader.ToolManager
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
@@ -107,25 +109,34 @@ fun DownloadsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = if (toolStatus.ready) "Downloader Toolchain Ready" else "Downloader Tools Required",
                         color = tint.text,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                     )
+                    val ytLine = toolStatus.ytdlp?.let { f ->
+                        val ver = toolStatus.ytdlpVersion?.let { "v$it" } ?: "installed"
+                        "yt-dlp $ver — ${f.absolutePath}"
+                    } ?: "yt-dlp: missing"
+                    val ffLine = toolStatus.ffmpeg?.let { f ->
+                        val ver = toolStatus.ffmpegVersion?.let { "v$it" } ?: "installed"
+                        "ffmpeg $ver — ${f.absolutePath}"
+                    } ?: "ffmpeg: missing"
                     Text(
-                        text = buildString {
-                            append("yt-dlp: ")
-                            append(if (toolStatus.ytdlp != null) toolStatus.ytdlp!!.name else "missing")
-                            append("   •   ffmpeg: ")
-                            append(if (toolStatus.ffmpeg != null) toolStatus.ffmpeg!!.name else "missing")
-                            if (toolInstalling != null) {
-                                append("   •   $toolInstalling")
-                            }
-                        },
-                        color = if (toolStatus.ready) tint.muted else Color(0xFFF2C94C),
-                        fontSize = 12.sp,
+                        text = ytLine,
+                        color = if (toolStatus.ytdlp != null) tint.muted else Color(0xFFF2C94C),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (toolInstalling != null) "$ffLine   •   $toolInstalling" else ffLine,
+                        color = if (toolStatus.ffmpeg != null) tint.muted else Color(0xFFF2C94C),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -171,7 +182,11 @@ fun DownloadsScreen(
             }
         }
 
-        Surface(color = tint.cardBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            color = tint.cardBg,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 236.dp),
+        ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (tab) {
                     DownloadsTab.URL_OR_CHAPTERS -> {
@@ -186,7 +201,7 @@ fun DownloadsScreen(
                             onValueChange = { urlInput = it },
                             label = { Text("YouTube URL, playlist link, or search query") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedTextField(
@@ -194,14 +209,14 @@ fun DownloadsScreen(
                                 onValueChange = { titleOverride = it },
                                 label = { Text("Custom song title (optional)") },
                                 singleLine = true,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).trackTextInputFocus(),
                             )
                             OutlinedTextField(
                                 value = targetPlaylist,
                                 onValueChange = { targetPlaylist = it },
                                 label = { Text("Add to playlist (optional)") },
                                 singleLine = true,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).trackTextInputFocus(),
                             )
                         }
                         Row(
@@ -251,7 +266,7 @@ fun DownloadsScreen(
                                 onValueChange = { spotifyInput = it },
                                 label = { Text("https://open.spotify.com/playlist/... or spotify:playlist:...") },
                                 singleLine = true,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).trackTextInputFocus(),
                             )
                             Button(
                                 enabled = spotifyInput.isNotBlank(),

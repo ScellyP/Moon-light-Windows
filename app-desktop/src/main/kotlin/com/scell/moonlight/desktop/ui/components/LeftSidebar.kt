@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.state.DesktopRoute
@@ -58,6 +59,7 @@ import com.scell.moonlight.model.Playlist
 fun LeftSidebar(
     activeRoute: DesktopRoute,
     collapsed: Boolean,
+    expandedWidth: Dp = 248.dp,
     settings: AppSettings,
     playlists: List<Playlist>,
     allSongCount: Int,
@@ -72,7 +74,7 @@ fun LeftSidebar(
 
     Column(
         modifier = Modifier
-            .width(if (collapsed) 72.dp else 248.dp)
+            .width(if (collapsed) 72.dp else expandedWidth)
             .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
             .background(tint.panelBg)
@@ -124,6 +126,46 @@ fun LeftSidebar(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tint.hoverBg)
 
+        if (!collapsed) {
+            Text(
+                text = "COLLECTIONS",
+                color = tint.muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+
+        PlaylistRowItem(
+            label = "All Songs",
+            subtitle = "$allSongCount ${if (allSongCount == 1) "song" else "songs"}",
+            icon = Icons.Default.MusicNote,
+            iconTint = tint.accent,
+            selected = activeRoute is DesktopRoute.AllSongs,
+            collapsed = collapsed,
+            onClick = { onNavigate(DesktopRoute.AllSongs) },
+        )
+        PlaylistRowItem(
+            label = "Liked Songs",
+            subtitle = "$likedCount liked",
+            icon = Icons.Default.Favorite,
+            iconTint = tint.accent,
+            selected = activeRoute is DesktopRoute.LikedSongs,
+            collapsed = collapsed,
+            onClick = { onNavigate(DesktopRoute.LikedSongs) },
+        )
+        PlaylistRowItem(
+            label = "Recently Played",
+            subtitle = "$recentCount ${if (recentCount == 1) "track" else "tracks"}",
+            icon = Icons.Default.History,
+            iconTint = tint.muted,
+            selected = activeRoute is DesktopRoute.RecentSongs,
+            collapsed = collapsed,
+            onClick = { onNavigate(DesktopRoute.RecentSongs) },
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tint.hoverBg)
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -138,7 +180,7 @@ fun LeftSidebar(
                 )
             }
             IconButton(onClick = { showCreateDialog = true }, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Default.Add, contentDescription = "New Playlist", tint = tint.muted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Add, contentDescription = "New Constellation", tint = tint.muted, modifier = Modifier.size(18.dp))
             }
         }
 
@@ -146,44 +188,21 @@ fun LeftSidebar(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            item("all") {
-                PlaylistRowItem(
-                    label = "All Songs",
-                    subtitle = "$allSongCount songs",
-                    icon = Icons.Default.MusicNote,
-                    iconTint = tint.accent,
-                    selected = activeRoute is DesktopRoute.AllSongs,
-                    collapsed = collapsed,
-                    onClick = { onNavigate(DesktopRoute.AllSongs) },
-                )
-            }
-            item("liked") {
-                PlaylistRowItem(
-                    label = "Liked Songs",
-                    subtitle = "$likedCount liked",
-                    icon = Icons.Default.Favorite,
-                    iconTint = tint.accent,
-                    selected = activeRoute is DesktopRoute.LikedSongs,
-                    collapsed = collapsed,
-                    onClick = { onNavigate(DesktopRoute.LikedSongs) },
-                )
-            }
-            item("recent") {
-                PlaylistRowItem(
-                    label = "Recently Played",
-                    subtitle = "$recentCount tracks",
-                    icon = Icons.Default.History,
-                    iconTint = tint.muted,
-                    selected = activeRoute is DesktopRoute.RecentSongs,
-                    collapsed = collapsed,
-                    onClick = { onNavigate(DesktopRoute.RecentSongs) },
-                )
+            if (playlists.isEmpty() && !collapsed) {
+                item("empty-constellations") {
+                    Text(
+                        text = "No constellations yet",
+                        color = tint.muted.copy(alpha = 0.7f),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
             }
             items(playlists, key = { it.id }) { pl ->
                 val selected = activeRoute is DesktopRoute.PlaylistDetail && activeRoute.playlistId == pl.id
                 PlaylistRowItem(
                     label = pl.name,
-                    subtitle = "${pl.songs.size} songs",
+                    subtitle = "${pl.songs.size} ${if (pl.songs.size == 1) "song" else "songs"}",
                     icon = Icons.AutoMirrored.Filled.QueueMusic,
                     iconTint = if (selected) tint.accent else tint.muted,
                     selected = selected,
@@ -210,12 +229,14 @@ fun LeftSidebar(
                         onValueChange = { name = it.take(60) },
                         label = { Text("Playlist name") },
                         singleLine = true,
+                        modifier = Modifier.trackTextInputFocus(),
                     )
                     OutlinedTextField(
                         value = desc,
                         onValueChange = { desc = it.take(200) },
                         label = { Text("Description (optional)") },
                         singleLine = true,
+                        modifier = Modifier.trackTextInputFocus(),
                     )
                 }
             },

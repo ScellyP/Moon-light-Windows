@@ -113,6 +113,7 @@ class LibraryScanner(
             library.ensureSongsDir()
             library.migrateFolders(files)
             library.relinkAndBackfill(files)
+            library.pruneEmptyFolderPlaylists(files)
         } catch (_: Exception) {
         }
 

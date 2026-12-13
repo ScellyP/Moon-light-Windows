@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.scell.moonlight.audio.Mp3Trim
 import com.scell.moonlight.desktop.state.CoverImageCache
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import com.scell.moonlight.desktop.ui.components.formatTime
 import com.scell.moonlight.library.DuplicateFinder
 import com.scell.moonlight.model.Playlist
@@ -78,9 +79,9 @@ fun EditTrackDialog(
         text = {
             Column(modifier = Modifier.width(360.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Overlay stored in song-edits.json (audio file is untouched).", fontSize = 12.sp)
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true)
-                OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist (; for multiple)") }, singleLine = true)
-                OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true)
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.trackTextInputFocus())
+                OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist (; for multiple)") }, singleLine = true, modifier = Modifier.trackTextInputFocus())
+                OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.trackTextInputFocus())
             }
         },
         confirmButton = {
@@ -118,8 +119,8 @@ fun TrimMp3Dialog(
         text = {
             Column(modifier = Modifier.width(340.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("${track.title} · Total ${Mp3Trim.formatTime(durMs)}", fontSize = 12.sp)
-                OutlinedTextField(value = startText, onValueChange = { startText = it; errorText = null }, label = { Text("Start (m:ss)") }, singleLine = true)
-                OutlinedTextField(value = endText, onValueChange = { endText = it; errorText = null }, label = { Text("End (m:ss)") }, singleLine = true)
+                OutlinedTextField(value = startText, onValueChange = { startText = it; errorText = null }, label = { Text("Start (m:ss)") }, singleLine = true, modifier = Modifier.trackTextInputFocus())
+                OutlinedTextField(value = endText, onValueChange = { endText = it; errorText = null }, label = { Text("End (m:ss)") }, singleLine = true, modifier = Modifier.trackTextInputFocus())
                 if (errorText != null) {
                     Text(errorText!!, color = Color(0xFFEB5757), fontSize = 12.sp)
                 }
@@ -164,7 +165,7 @@ fun PlaylistPickerDialog(
                         onValueChange = { newName = it.take(60) },
                         label = { Text("New playlist name") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).trackTextInputFocus(),
                     )
                     TextButton(enabled = newName.isNotBlank(), onClick = { onCreateAndAdd(newName) }) {
                         Text("Create", color = tint.accent)
@@ -212,8 +213,8 @@ fun EditPlaylistDialog(
         title = { Text("Edit Playlist", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.width(340.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(value = desc, onValueChange = { desc = it.take(500) }, label = { Text("Description") })
+                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.trackTextInputFocus())
+                OutlinedTextField(value = desc, onValueChange = { desc = it.take(500) }, label = { Text("Description") }, modifier = Modifier.trackTextInputFocus())
             }
         },
         confirmButton = {

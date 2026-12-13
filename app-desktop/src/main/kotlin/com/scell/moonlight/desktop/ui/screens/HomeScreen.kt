@@ -30,11 +30,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +63,8 @@ import com.scell.moonlight.desktop.state.rememberPlaylistCover
 import com.scell.moonlight.desktop.state.rememberRemoteCover
 import com.scell.moonlight.desktop.state.rememberTrackCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.desktop.ui.components.MoonPhaseIcon
+import com.scell.moonlight.library.MoonPhase
 import com.scell.moonlight.library.SongSearch
 import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.Track
@@ -73,7 +79,7 @@ import java.util.Calendar
 @Composable
 fun HomeScreen(
     userName: String,
-    moonPhaseName: String,
+    moonPhase: MoonPhase.Info,
     tracks: List<Track>,
     playlists: List<Playlist>,
     likedRefs: List<String>,
@@ -90,12 +96,13 @@ fun HomeScreen(
     val tracksByRef = remember(tracks) { tracks.associateBy { it.ref } }
     val searchIndex = remember(tracks) { SongSearch.index(tracks) }
 
-    val greeting = remember(userName) {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val base = when {
-            hour < 12 -> "Good morning"
-            hour < 18 -> "Good afternoon"
-            else -> "Good evening"
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    val greeting = remember(userName, hour) {
+        val base = when (hour) {
+            in 5..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            in 17..20 -> "Good evening"
+            else -> "Good night"
         }
         if (userName.isBlank()) base else "$base, $userName"
     }
@@ -103,6 +110,7 @@ fun HomeScreen(
     val allIds = remember(tracks) { tracks.map { it.id } }
     val likedIds = remember(likedRefs, tracksByRef) { likedRefs.mapNotNull { tracksByRef[it]?.id } }
     val recentIds = remember(recentRefs, tracksByRef) { recentRefs.mapNotNull { tracksByRef[it]?.id } }
+    val artists = remember(searchIndex) { searchIndex.allArtists() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -117,11 +125,19 @@ fun HomeScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(greeting, color = tint.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "$moonPhaseName · ${playlists.size} Constellations · ${tracks.size} Stars",
-                        color = tint.muted,
-                        fontSize = 13.sp,
-                    )
+                    val plWord = if (playlists.size == 1) "Constellation" else "Constellations"
+                    val starWord = if (tracks.size == 1) "Star" else "Stars"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MoonPhaseIcon(fraction = moonPhase.fraction, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "${moonPhase.name} · ${playlists.size} $plWord · ${tracks.size} $starWord",
+                            color = tint.muted,
+                            fontSize = 13.sp,
+                        )
+                    }
                 }
                 Surface(
                     color = tint.cardBg,
@@ -196,9 +212,10 @@ fun HomeScreen(
                         items(playlists, key = { it.id }) { pl ->
                             val plIds = remember(pl, tracksByRef) { pl.songs.mapNotNull { tracksByRef[it.ref]?.id } }
                             val cover = rememberPlaylistCover(pl.id, plIds.firstOrNull())
+                            val songWord = if (pl.songs.size == 1) "song" else "songs"
                             SpotifyShelfCard(
                                 title = pl.name,
-                                subtitle = pl.description.ifBlank { "${pl.songs.size} songs" },
+                                subtitle = pl.description.ifBlank { "${pl.songs.size} $songWord" },
                                 cover = cover,
                                 placeholderIcon = Icons.AutoMirrored.Filled.QueueMusic,
                                 canPlay = plIds.isNotEmpty(),
@@ -211,42 +228,83 @@ fun HomeScreen(
             }
         }
 
-        // Made for you shelf
-        item("made-for-you") {
-            ShelfSection(title = "Made for you") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    item("mfy-all") {
-                        SpotifyShelfCard(
-                            title = "All Songs",
-                            subtitle = "${tracks.size} stars in your sky",
-                            cover = rememberPlaylistCover("@all", allIds.firstOrNull()),
-                            placeholderIcon = Icons.Default.MusicNote,
-                            canPlay = allIds.isNotEmpty(),
-                            onOpen = { onNavigate(DesktopRoute.AllSongs) },
-                            onPlay = { allIds.firstOrNull()?.let { onPlayIds(allIds, it) } },
-                        )
+        // Top Artists shelf (distinct from the quick-access tiles above)
+        if (artists.isNotEmpty()) {
+            item("artists-shelf") {
+                ShelfSection(title = "Top artists") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(artists.take(15), key = { it.name }) { artist ->
+                            val artistTracks = remember(artist.name, tracks) {
+                                val key = SongSearch.normalize(artist.name)
+                                tracks.filter { t ->
+                                    (t.artists.ifEmpty { listOf(t.artist) } + t.albumArtist)
+                                        .any { SongSearch.normalize(it) == key }
+                                }
+                            }
+                            val artistIds = remember(artistTracks) { artistTracks.map { it.id } }
+                            val cover = rememberTrackCover(artistIds.firstOrNull())
+                            val songWord = if (artist.count == 1) "song" else "songs"
+                            SpotifyShelfCard(
+                                title = artist.name,
+                                subtitle = "${artist.count} $songWord",
+                                cover = cover,
+                                placeholderIcon = Icons.Default.Person,
+                                canPlay = artistIds.isNotEmpty(),
+                                onOpen = { onNavigate(DesktopRoute.ArtistDetail(artist.name)) },
+                                onPlay = { artistIds.firstOrNull()?.let { onPlayIds(artistIds, it) } },
+                            )
+                        }
                     }
-                    item("mfy-liked") {
-                        SpotifyShelfCard(
-                            title = "Liked Songs",
-                            subtitle = "${likedIds.size} favourites",
-                            cover = rememberPlaylistCover("@liked", likedIds.firstOrNull()),
-                            placeholderIcon = Icons.Default.Favorite,
-                            canPlay = likedIds.isNotEmpty(),
-                            onOpen = { onNavigate(DesktopRoute.LikedSongs) },
-                            onPlay = { likedIds.firstOrNull()?.let { onPlayIds(likedIds, it) } },
-                        )
-                    }
-                    item("mfy-recent") {
-                        SpotifyShelfCard(
-                            title = "Recently Played",
-                            subtitle = "${recentIds.size} recent tracks",
-                            cover = rememberPlaylistCover("@recent", recentIds.firstOrNull()),
-                            placeholderIcon = Icons.Default.History,
-                            canPlay = recentIds.isNotEmpty(),
-                            onOpen = { onNavigate(DesktopRoute.RecentSongs) },
-                            onPlay = { recentIds.firstOrNull()?.let { onPlayIds(recentIds, it) } },
-                        )
+                }
+            }
+        } else if (tracks.isEmpty() && playlists.isEmpty() && podcastChannels.isEmpty() && ytmHomeShelves.isEmpty()) {
+            item("get-started") {
+                ShelfSection(title = "Get started") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        item("gs-ytm") {
+                            SpotifyShelfCard(
+                                title = "Stream YouTube Music",
+                                subtitle = "Search @artist or @song in the top bar",
+                                cover = null,
+                                placeholderIcon = Icons.Default.Search,
+                                canPlay = false,
+                                onOpen = { onNavigate(DesktopRoute.Search) },
+                                onPlay = {},
+                            )
+                        }
+                        item("gs-dl") {
+                            SpotifyShelfCard(
+                                title = "Downloads & Imports",
+                                subtitle = "Download songs or import Spotify / .moonlight playlists",
+                                cover = null,
+                                placeholderIcon = Icons.Default.Download,
+                                canPlay = false,
+                                onOpen = { onNavigate(DesktopRoute.Downloads) },
+                                onPlay = {},
+                            )
+                        }
+                        item("gs-pod") {
+                            SpotifyShelfCard(
+                                title = "Podcasts",
+                                subtitle = "Follow YouTube creators and listen offline",
+                                cover = null,
+                                placeholderIcon = Icons.Default.Podcasts,
+                                canPlay = false,
+                                onOpen = { onNavigate(DesktopRoute.Podcasts) },
+                                onPlay = {},
+                            )
+                        }
+                        item("gs-set") {
+                            SpotifyShelfCard(
+                                title = "Choose Music Folder",
+                                subtitle = "Point Moonlight to an existing local library",
+                                cover = null,
+                                placeholderIcon = Icons.Default.Settings,
+                                canPlay = false,
+                                onOpen = { onNavigate(DesktopRoute.Settings) },
+                                onPlay = {},
+                            )
+                        }
                     }
                 }
             }

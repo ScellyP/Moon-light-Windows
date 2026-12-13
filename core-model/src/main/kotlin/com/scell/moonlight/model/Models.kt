@@ -78,7 +78,7 @@ data class AppSettings(
     val libraryRoot: String = "",
     val userName: String = "",
     val lightMode: Boolean = false,
-    val coverTint: Boolean = false,
+    val coverTint: Boolean = true,
     val accentColor: Int = 0, // 0 = Spotify Green (#1DB954) or dynamic cover tint
     val starPattern: String = "off",
     val animatedSky: Boolean = false,

@@ -32,7 +32,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Moonlight"
             packageVersion = project.version.toString()
-            description = "Moonlight for Windows — Spotify-inspired desktop music player"
+            description = "Moonlight"
             vendor = "ScellyP"
             licenseFile.set(rootProject.file("LICENSE"))
 

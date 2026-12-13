@@ -4,7 +4,9 @@ compose = "1.7.3"
 coroutines = "1.9.0"
 orgJson = "20240303"
 jaudiotagger = "3.0.1"
-vlcj = "4.12.1"
+ffmpeg = "7.1-1.5.11"
+javacpp = "1.5.11"
+jna = "5.16.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -12,7 +14,11 @@ kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
 jaudiotagger = { module = "net.jthink:jaudiotagger", version.ref = "jaudiotagger" }
-vlcj = { module = "uk.co.caprica:vlcj", version.ref = "vlcj" }
+bytedeco-ffmpeg = { module = "org.bytedeco:ffmpeg", version.ref = "ffmpeg" }
+bytedeco-ffmpeg-windows = { module = "org.bytedeco:ffmpeg", version.ref = "ffmpeg" }
+bytedeco-javacpp = { module = "org.bytedeco:javacpp", version.ref = "javacpp" }
+jna-jpms = { module = "net.java.dev.jna:jna-jpms", version.ref = "jna" }
+jna-platform-jpms = { module = "net.java.dev.jna:jna-platform-jpms", version.ref = "jna" }
 
 [plugins]
 kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

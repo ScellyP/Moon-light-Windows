@@ -3,6 +3,7 @@ package com.scell.moonlight.desktop.ui.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.PointerMatcher
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -71,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -84,6 +86,7 @@ import com.scell.moonlight.desktop.state.rememberTrackCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.desktop.theme.extractCoverTint
 import com.scell.moonlight.desktop.ui.components.formatTime
+import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import com.scell.moonlight.library.SongSearch
 import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.PlaylistSource
@@ -118,6 +121,7 @@ fun DetailScreen(
     description: String,
     playlist: Playlist? = null,
     playlistCoverKey: String? = null,
+    placeholderIcon: ImageVector = Icons.AutoMirrored.Filled.QueueMusic,
     availableTracks: List<Track>,
     allPlaylists: List<Playlist>,
     currentTrackId: String?,
@@ -137,7 +141,7 @@ fun DetailScreen(
     onSetPlaylistDescription: ((String) -> Unit)? = null,
     onSetPlaylistCover: ((ByteArray, Float, Float, Float) -> Unit)? = null,
     onClearPlaylistCover: (() -> Unit)? = null,
-    onExportMoonlight: ((File) -> Unit)? = null,
+    onExportMoonlight: (() -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
     onSaveTrackEdit: (Track, String, String, String) -> Unit,
     onResetTrackEdit: (Track) -> Unit,
@@ -338,7 +342,7 @@ fun DetailScreen(
                             if (headerCover != null) {
                                 Image(bitmap = headerCover, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             } else {
-                                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = tint.muted, modifier = Modifier.size(64.dp))
+                                Icon(placeholderIcon, contentDescription = null, tint = tint.muted, modifier = Modifier.size(64.dp))
                             }
                         }
 
@@ -349,8 +353,9 @@ fun DetailScreen(
                                 Text(description, color = tint.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             val totalMs = availableTracks.sumOf { (it.durationSec * 1000.0).roundToInt().toLong() }
+                            val songWord = if (baseRows.size == 1) "song" else "songs"
                             Text(
-                                text = "${baseRows.size} songs · ${formatTime(totalMs)}",
+                                text = "${baseRows.size} $songWord · ${formatTime(totalMs)}",
                                 color = tint.muted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -408,7 +413,7 @@ fun DetailScreen(
                                         singleLine = true,
                                         textStyle = TextStyle(color = tint.text, fontSize = 12.sp),
                                         cursorBrush = SolidColor(tint.accent),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
                                     )
                                 }
                                 if (filterText.isNotEmpty()) {
@@ -424,6 +429,7 @@ fun DetailScreen(
 
                         FilterChip(
                             selected = sortMode != DetailSort.DEFAULT,
+                            enabled = baseRows.size > 1,
                             onClick = {
                                 val entries = DetailSort.entries
                                 sortMode = entries[(sortMode.ordinal + 1) % entries.size]
@@ -431,14 +437,33 @@ fun DetailScreen(
                             label = { Text("Sort: ${sortMode.label}", fontSize = 11.sp) },
                         )
 
-                        IconButton(onClick = {
-                            multiSelectMode = !multiSelectMode
-                            if (!multiSelectMode) selectedIds = emptySet()
-                        }) {
-                            Icon(
-                                if (multiSelectMode) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                                contentDescription = "Multi-select",
-                                tint = if (multiSelectMode) tint.accent else tint.muted,
+                        TooltipArea(
+                            tooltip = {
+                                Surface(color = tint.cardBg, shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        text = "Select multiple tracks for queue, playlist, or delete",
+                                        color = tint.text,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            },
+                        ) {
+                            FilterChip(
+                                selected = multiSelectMode,
+                                enabled = playableIds.isNotEmpty(),
+                                onClick = {
+                                    multiSelectMode = !multiSelectMode
+                                    if (!multiSelectMode) selectedIds = emptySet()
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (multiSelectMode) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = { Text(if (multiSelectMode) "Selecting" else "Select", fontSize = 11.sp) },
                             )
                         }
 
@@ -485,29 +510,20 @@ fun DetailScreen(
                                     }
                                     if (onExportMoonlight != null) {
                                         DropdownMenuItem(
-                                            text = { Text("Export .moonlight file...") },
+                                            text = { Text("Save .moonlight to Downloads") },
                                             onClick = {
                                                 headerMenuOpen = false
-                                                SwingUtilities.invokeLater {
-                                                    val chooser = JFileChooser().apply {
-                                                        dialogTitle = "Save .moonlight Playlist Links"
-                                                        selectedFile = File("$title.moonlight")
-                                                    }
-                                                    if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                                                        var out = chooser.selectedFile
-                                                        if (!out.name.endsWith(".moonlight", true)) {
-                                                            out = File(out.parentFile, "${out.name}.moonlight")
-                                                        }
-                                                        onExportMoonlight(out)
-                                                    }
-                                                }
+                                                onExportMoonlight()
                                             },
                                         )
                                     }
-                                    if (playlist?.source == PlaylistSource.USER && onDeletePlaylist != null) {
+                                    val canDelete = playlist != null &&
+                                        onDeletePlaylist != null &&
+                                        (playlist.source == PlaylistSource.USER || (playlist.source == PlaylistSource.FOLDER && baseRows.isEmpty()))
+                                    if (canDelete) {
                                         DropdownMenuItem(
                                             text = { Text("Delete playlist", color = Color(0xFFEB5757)) },
-                                            onClick = { headerMenuOpen = false; onDeletePlaylist() },
+                                            onClick = { headerMenuOpen = false; onDeletePlaylist?.invoke() },
                                         )
                                     }
                                 }
@@ -520,7 +536,12 @@ fun DetailScreen(
                 if (filteredRows.isEmpty()) {
                     item("empty") {
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                            Text("No matching tracks", color = tint.muted, fontSize = 14.sp)
+                            val emptyText = if (baseRows.isEmpty()) {
+                                "No songs in this list yet"
+                            } else {
+                                "No matching tracks for \"$filterText\""
+                            }
+                            Text(emptyText, color = tint.muted, fontSize = 14.sp)
                         }
                     }
                 } else {

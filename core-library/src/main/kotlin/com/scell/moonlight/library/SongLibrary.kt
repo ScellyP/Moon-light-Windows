@@ -382,9 +382,15 @@ class SongLibrary(
     @Synchronized
     fun deleteByName(name: String): Boolean {
         val m = findByName(name) ?: return false
-        if (m.optString("source") != "user") return false
+        val source = m.optString("source")
+        val songCount = m.optJSONArray("songs")?.length() ?: 0
+        if (source != "user" && !(source == "folder" && songCount == 0)) return false
         val id = m.optString("id")
         if (!validId(id)) return false
+        return softDeleteId(id)
+    }
+
+    private fun softDeleteId(id: String): Boolean {
         return try {
             val trash = File(playlistsDir, ".deleted")
             trash.mkdirs()
@@ -648,26 +654,11 @@ class SongLibrary(
                         relinked++
                     }
                 }
-                if (ref !in present) {
-                    val f = fileFor(ref)
-                    if (f == null || !f.exists()) {
-                        changed = true
-                        continue
-                    }
-                }
                 if (!seen.add(ref)) {
                     changed = true
                     continue
                 }
                 kept.put(s)
-            }
-            val art = m.optString("artwork")
-            if (art.isNotBlank() && isSafeRef(art) && art !in present) {
-                val f = fileFor(art)
-                if (f == null || !f.exists()) {
-                    m.put("artwork", JSONObject.NULL)
-                    changed = true
-                }
             }
             if (changed) {
                 m.put("songs", kept)
@@ -675,5 +666,33 @@ class SongLibrary(
             }
         }
         return relinked
+    }
+
+    /**
+     * Soft-deletes folder playlists (`source == "folder"`) that contain zero songs
+     * and have no remaining audio files in their legacy folder on disk.
+     */
+    @Synchronized
+    fun pruneEmptyFolderPlaylists(sortedFiles: List<File> = emptyList()): Int {
+        val foldersWithFiles = HashSet<String>()
+        for (f in sortedFiles) {
+            val inside = under(songsRoot, f) ?: under(audioRoot, f) ?: continue
+            val slash = inside.indexOf('/')
+            if (slash <= 0) continue
+            val folder = inside.substring(0, slash)
+            if (!folder.startsWith(".")) foldersWithFiles.add(folder)
+        }
+        var pruned = 0
+        for (m in readAll()) {
+            if (m.optString("source") != "folder") continue
+            val songCount = m.optJSONArray("songs")?.length() ?: 0
+            if (songCount > 0) continue
+            val folder = m.optJSONObject("legacy")?.optString("folder")?.ifBlank { null }
+                ?: m.optString("name")
+            if (folder in foldersWithFiles) continue
+            val id = m.optString("id")
+            if (validId(id) && softDeleteId(id)) pruned++
+        }
+        return pruned
     }
 }

@@ -1,5 +1,7 @@
 package com.scell.moonlight.desktop.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,7 +29,6 @@ import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Brightness2
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.FilterNone
@@ -47,19 +48,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowScope
 import androidx.compose.ui.window.WindowState
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.library.MoonPhase
 import com.scell.moonlight.model.MoonlightInfo
 
 /**
@@ -73,17 +86,20 @@ fun WindowScope.CustomTitleBar(
     canGoBack: Boolean,
     canGoForward: Boolean,
     searchQuery: String,
-    moonPhaseName: String,
+    moonPhase: MoonPhase.Info,
     scanning: Boolean,
     searchFocusRequester: FocusRequester,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onSearchChange: (String) -> Unit,
+    onSearchStep: (Int) -> Unit = {},
+    onSearchActivate: () -> Unit = {},
     onRescan: () -> Unit,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
+    val focusManager = LocalFocusManager.current
 
     fun toggleMaximize() {
         windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
@@ -93,62 +109,15 @@ fun WindowScope.CustomTitleBar(
         }
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
             .background(tint.frameBg),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
         WindowDraggableArea(
             modifier = Modifier
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                    onDoubleClick = ::toggleMaximize,
-                )
-                .padding(start = 10.dp, end = 6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Image(
-                    painter = appIcon,
-                    contentDescription = MoonlightInfo.APP_NAME,
-                    modifier = Modifier.size(26.dp).clip(CircleShape),
-                )
-                Text(
-                    text = MoonlightInfo.APP_NAME,
-                    color = tint.text,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                )
-            }
-        }
-
-        IconButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.size(32.dp)) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                tint = if (canGoBack) tint.text else tint.muted.copy(alpha = 0.35f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        IconButton(onClick = onForward, enabled = canGoForward, modifier = Modifier.size(32.dp)) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = "Forward",
-                tint = if (canGoForward) tint.text else tint.muted.copy(alpha = 0.35f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
-
-        WindowDraggableArea(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
+                .fillMaxSize()
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -159,151 +128,219 @@ fun WindowScope.CustomTitleBar(
             Box(Modifier.fillMaxSize())
         }
 
-        // Centered Spotify-style Search Pill (kept outside WindowDraggableArea so typing & selection work cleanly)
-        Surface(
-            color = tint.cardBg,
-            shape = CircleShape,
-            modifier = Modifier
-                .widthIn(min = 240.dp, max = 460.dp)
-                .weight(2f, fill = false)
-                .height(36.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = tint.muted,
-                    modifier = Modifier.size(18.dp),
-                )
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (searchQuery.isEmpty()) {
+        Layout(
+            modifier = Modifier.fillMaxSize(),
+            content = {
+                // 0: Left controls
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(end = 6.dp),
+                    ) {
+                        Image(
+                            painter = appIcon,
+                            contentDescription = MoonlightInfo.APP_NAME,
+                            modifier = Modifier.size(26.dp).clip(CircleShape),
+                        )
                         Text(
-                            text = "What do you want to play? (or @youtube)",
-                            color = tint.muted,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = MoonlightInfo.APP_NAME,
+                            color = tint.text,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
                         )
                     }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchChange,
-                        singleLine = true,
-                        textStyle = TextStyle(color = tint.text, fontSize = 13.sp),
-                        cursorBrush = SolidColor(tint.accent),
-                        modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
-                    )
+                    IconButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = if (canGoBack) tint.text else tint.muted.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(onClick = onForward, enabled = canGoForward, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Forward",
+                            tint = if (canGoForward) tint.text else tint.muted.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
-                if (searchQuery.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Clear search",
-                        tint = tint.muted,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .clickable { onSearchChange("") },
-                    )
+
+                // 1: Centered Spotify-style Search Pill
+                Surface(
+                    color = tint.cardBg,
+                    shape = CircleShape,
+                    modifier = Modifier.height(36.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = tint.muted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "What do you want to play? (or @youtube)",
+                                    color = tint.muted,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchChange,
+                                singleLine = true,
+                                textStyle = TextStyle(color = tint.text, fontSize = 13.sp),
+                                cursorBrush = SolidColor(tint.accent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
+                                    .trackTextInputFocus()
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        when (ev.key) {
+                                            Key.DirectionDown -> {
+                                                onSearchStep(1); true
+                                            }
+                                            Key.DirectionUp -> {
+                                                onSearchStep(-1); true
+                                            }
+                                            Key.Enter -> {
+                                                onSearchActivate(); true
+                                            }
+                                            Key.Escape -> {
+                                                focusManager.clearFocus(); true
+                                            }
+                                            else -> false
+                                        }
+                                    },
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = tint.muted,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onSearchChange("") },
+                            )
+                        }
+                    }
                 }
-            }
-        }
 
-        WindowDraggableArea(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                    onDoubleClick = ::toggleMaximize,
-                ),
-        ) {
-            Box(Modifier.fillMaxSize())
-        }
-
-        // Right controls: Moon Phase rescan chip + Settings + Windows caption buttons
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Surface(
-                color = tint.cardBg,
-                shape = CircleShape,
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = !scanning, onClick = onRescan),
-            ) {
+                // 2: Right controls pinned flush to the window's right edge
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (scanning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(13.dp),
-                            strokeWidth = 2.dp,
-                            color = tint.accent,
-                        )
-                    } else {
+                    Surface(
+                        color = Color(0xFF141720),
+                        border = BorderStroke(1.dp, Color(0x28DCE6F7)),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !scanning, onClick = onRescan),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            if (scanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFFDCE4F2),
+                                )
+                            } else {
+                                MoonPhaseIcon(
+                                    fraction = moonPhase.fraction,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            Text(
+                                text = if (scanning) "Scanning..." else moonPhase.name,
+                                color = Color(0xFFDCE4F2),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            Icons.Default.Brightness2,
-                            contentDescription = "Scan library",
-                            tint = tint.accent,
-                            modifier = Modifier.size(14.dp),
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = tint.muted,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    Text(
-                        text = if (scanning) "Scanning..." else moonPhaseName,
-                        color = tint.muted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
+
+                    Spacer(Modifier.width(4.dp))
+
+                    CaptionButton(
+                        icon = Icons.Default.Remove,
+                        contentDescription = "Minimize",
+                        hoverColor = tint.hoverBg,
+                        iconTint = tint.text,
+                        onClick = { windowState.isMinimized = true },
+                    )
+                    CaptionButton(
+                        icon = if (windowState.placement == WindowPlacement.Maximized) {
+                            Icons.Default.FilterNone
+                        } else {
+                            Icons.Default.CropSquare
+                        },
+                        contentDescription = "Maximize or Restore",
+                        hoverColor = tint.hoverBg,
+                        iconTint = tint.text,
+                        onClick = ::toggleMaximize,
+                    )
+                    CaptionButton(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Close",
+                        hoverColor = Color(0xFFE81123),
+                        iconTint = tint.text,
+                        hoverIconTint = Color.White,
+                        onClick = onClose,
                     )
                 }
+            },
+        ) { measurables, constraints ->
+            val h = constraints.maxHeight
+            val w = constraints.maxWidth
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val leftPlaceable = measurables[0].measure(loose)
+            val rightPlaceable = measurables[2].measure(loose)
+            val gap = 16.dp.roundToPx()
+            val maxCenterAvail = (w - leftPlaceable.width - rightPlaceable.width - gap * 2).coerceAtLeast(180)
+            val desiredSearchW = minOf(440.dp.roundToPx(), maxCenterAvail)
+            val searchPlaceable = measurables[1].measure(
+                Constraints.fixedWidth(desiredSearchW).copy(minHeight = 0, maxHeight = h),
+            )
+            layout(w, h) {
+                leftPlaceable.placeRelative(0, (h - leftPlaceable.height) / 2)
+                rightPlaceable.placeRelative(w - rightPlaceable.width, (h - rightPlaceable.height) / 2)
+                val idealX = (w - searchPlaceable.width) / 2
+                val minX = leftPlaceable.width + gap
+                val maxX = (w - rightPlaceable.width - gap - searchPlaceable.width).coerceAtLeast(minX)
+                searchPlaceable.placeRelative(idealX.coerceIn(minX, maxX), (h - searchPlaceable.height) / 2)
             }
-
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    Icons.Default.Settings,
-                    contentDescription = "Settings",
-                    tint = tint.muted,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            CaptionButton(
-                icon = Icons.Default.Remove,
-                contentDescription = "Minimize",
-                hoverColor = tint.hoverBg,
-                iconTint = tint.text,
-                onClick = { windowState.isMinimized = true },
-            )
-            CaptionButton(
-                icon = if (windowState.placement == WindowPlacement.Maximized) {
-                    Icons.Default.FilterNone
-                } else {
-                    Icons.Default.CropSquare
-                },
-                contentDescription = "Maximize or Restore",
-                hoverColor = tint.hoverBg,
-                iconTint = tint.text,
-                onClick = ::toggleMaximize,
-            )
-            CaptionButton(
-                icon = Icons.Default.Close,
-                contentDescription = "Close",
-                hoverColor = Color(0xFFE81123),
-                iconTint = tint.text,
-                hoverIconTint = Color.White,
-                onClick = onClose,
-            )
         }
     }
 }
@@ -334,6 +371,44 @@ private fun CaptionButton(
             contentDescription = contentDescription,
             tint = if (hovered) hoverIconTint else iconTint,
             modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+/**
+ * Astronomical moon phase disc matching Moonlight Android (MoonPhase.litPath),
+ * rendered in neutral night-sky silver tones independent of track background tint.
+ */
+@Composable
+fun MoonPhaseIcon(
+    fraction: Double,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val r = (minOf(size.width, size.height) / 2f - 0.75.dp.toPx()).coerceAtLeast(1f)
+        drawCircle(
+            color = Color(0xFF1C202C),
+            radius = r,
+            center = Offset(cx, cy),
+        )
+        val svg = MoonPhase.litPath(fraction, cx.toDouble(), cy.toDouble(), r.toDouble())
+        if (svg.isNotBlank()) {
+            val composePath = try {
+                PathParser().parsePathString(svg).toPath()
+            } catch (_: Throwable) {
+                null
+            }
+            if (composePath != null) {
+                drawPath(path = composePath, color = Color(0xFFF3F6FC))
+            }
+        }
+        drawCircle(
+            color = Color(0x55DCE6F7),
+            radius = r,
+            center = Offset(cx, cy),
+            style = Stroke(width = 0.9.dp.toPx()),
         )
     }
 }

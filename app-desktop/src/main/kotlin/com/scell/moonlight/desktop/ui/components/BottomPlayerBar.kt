@@ -1,19 +1,25 @@
 package com.scell.moonlight.desktop.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -21,6 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
@@ -37,8 +45,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,10 +55,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +74,7 @@ import com.scell.moonlight.audio.SleepTimer
 import com.scell.moonlight.desktop.state.RightPanelTab
 import com.scell.moonlight.desktop.state.rememberTrackCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.model.MoonlightInfo
 
 @Composable
 fun BottomPlayerBar(
@@ -81,10 +94,12 @@ fun BottomPlayerBar(
     onSetSleepTimer: (Int) -> Unit,
     onToggleRightPanel: (RightPanelTab) -> Unit,
     onOpenFullscreen: () -> Unit,
+    onClearStatus: () -> Unit = {},
 ) {
     val tint = LocalDesktopTint.current
     val track = playback.currentTrack
     val cover = rememberTrackCover(track?.id)
+    val canControl = playback.backendAvailable && (track != null || playback.queueIds.isNotEmpty())
 
     var lastNonZeroVolume by remember { mutableFloatStateOf(0.8f) }
     if (playback.volume > 0.01f) lastNonZeroVolume = playback.volume
@@ -107,7 +122,7 @@ fun BottomPlayerBar(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left: Track cover, title/artist, like button
+        // Left: Track cover, title/artist or explicit error banner, like button
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
@@ -133,23 +148,77 @@ fun BottomPlayerBar(
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = track?.title ?: "Moonlight Desktop",
+                    text = track?.title ?: MoonlightInfo.APP_NAME,
                     color = tint.text,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = track?.artist?.ifBlank { "Local library" }
-                        ?: (playback.statusMessage ?: if (playback.backendAvailable) "Ready" else "VLC runtime not found"),
-                    color = if (playback.statusMessage != null) tint.accent else tint.muted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val statusErr = playback.statusMessage
+                when {
+                    !playback.backendAvailable -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = Color(0xFFEB5757),
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "Audio engine unavailable",
+                                color = Color(0xFFEB5757),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    statusErr != null -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = Color(0xFFEB5757),
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = statusErr,
+                                color = Color(0xFFEB5757),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Dismiss error",
+                                tint = tint.muted,
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onClearStatus),
+                            )
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = track?.artist?.ifBlank { "Local library" } ?: "No track playing",
+                            color = tint.muted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             if (track != null) {
@@ -168,24 +237,37 @@ fun BottomPlayerBar(
         Column(
             modifier = Modifier.weight(1.6f).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                IconButton(onClick = onToggleShuffle, modifier = Modifier.size(30.dp)) {
+                IconButton(
+                    onClick = onToggleShuffle,
+                    enabled = canControl,
+                    modifier = Modifier.size(30.dp),
+                ) {
                     Icon(
                         Icons.Default.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (playback.shuffleEnabled) tint.accent else tint.muted,
+                        tint = when {
+                            !canControl -> tint.muted.copy(alpha = 0.35f)
+                            playback.shuffleEnabled -> tint.accent
+                            else -> tint.muted
+                        },
                         modifier = Modifier.size(18.dp),
                     )
                 }
-                IconButton(onClick = onPrevious, modifier = Modifier.size(32.dp)) {
+                IconButton(
+                    onClick = onPrevious,
+                    enabled = canControl,
+                    modifier = Modifier.size(32.dp),
+                ) {
                     Icon(
                         Icons.Default.SkipPrevious,
                         contentDescription = "Previous",
-                        tint = tint.text,
+                        tint = if (canControl) tint.text else tint.muted.copy(alpha = 0.35f),
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -193,26 +275,34 @@ fun BottomPlayerBar(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(tint.text)
-                        .clickable(onClick = onTogglePlay),
+                        .background(if (canControl) tint.text else tint.hoverBg)
+                        .clickable(enabled = canControl, onClick = onTogglePlay),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                        tint = tint.frameBg,
+                        tint = if (canControl) tint.frameBg else tint.muted.copy(alpha = 0.45f),
                         modifier = Modifier.size(22.dp),
                     )
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
+                IconButton(
+                    onClick = onNext,
+                    enabled = canControl,
+                    modifier = Modifier.size(32.dp),
+                ) {
                     Icon(
                         Icons.Default.SkipNext,
                         contentDescription = "Next",
-                        tint = tint.text,
+                        tint = if (canControl) tint.text else tint.muted.copy(alpha = 0.35f),
                         modifier = Modifier.size(22.dp),
                     )
                 }
-                IconButton(onClick = onCycleRepeat, modifier = Modifier.size(30.dp)) {
+                IconButton(
+                    onClick = onCycleRepeat,
+                    enabled = canControl,
+                    modifier = Modifier.size(30.dp),
+                ) {
                     val repeatIcon = if (playback.repeatMode == RepeatMode.ONE) {
                         Icons.Default.RepeatOne
                     } else {
@@ -221,7 +311,11 @@ fun BottomPlayerBar(
                     Icon(
                         repeatIcon,
                         contentDescription = "Repeat",
-                        tint = if (playback.repeatMode != RepeatMode.OFF) tint.accent else tint.muted,
+                        tint = when {
+                            !canControl -> tint.muted.copy(alpha = 0.35f)
+                            playback.repeatMode != RepeatMode.OFF -> tint.accent
+                            else -> tint.muted
+                        },
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -236,11 +330,17 @@ fun BottomPlayerBar(
                     text = formatTime(shownPosMs),
                     color = tint.muted,
                     fontSize = 11.sp,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(min = 34.dp),
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Slider(
-                        value = shownFraction,
+                    SpotifyTrackSlider(
+                        value = if (track != null) shownFraction else 0f,
                         enabled = track != null,
+                        activeColor = tint.accent,
+                        inactiveColor = tint.hoverBg,
+                        thumbColor = tint.text,
+                        alwaysShowThumb = false,
                         onValueChange = {
                             scrubbing = true
                             scrubFraction = it
@@ -249,12 +349,7 @@ fun BottomPlayerBar(
                             scrubbing = false
                             onSeekTo((scrubFraction * durMs).toLong())
                         },
-                        colors = SliderDefaults.colors(
-                            thumbColor = tint.text,
-                            activeTrackColor = tint.accent,
-                            inactiveTrackColor = tint.hoverBg,
-                        ),
-                        modifier = Modifier.height(22.dp),
+                        modifier = Modifier.fillMaxWidth().height(18.dp),
                     )
                     if (playback.loopStartMs != null) {
                         Surface(
@@ -276,6 +371,8 @@ fun BottomPlayerBar(
                     text = formatTime(playback.durationMs),
                     color = tint.muted,
                     fontSize = 11.sp,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.widthIn(min = 34.dp),
                 )
             }
         }
@@ -368,23 +465,121 @@ fun BottomPlayerBar(
                 )
             }
 
-            Slider(
+            SpotifyTrackSlider(
                 value = playback.volume,
+                enabled = true,
+                activeColor = tint.accent,
+                inactiveColor = tint.hoverBg,
+                thumbColor = tint.text,
+                alwaysShowThumb = false,
                 onValueChange = onVolumeChange,
-                colors = SliderDefaults.colors(
-                    thumbColor = tint.text,
-                    activeTrackColor = tint.accent,
-                    inactiveTrackColor = tint.hoverBg,
-                ),
-                modifier = Modifier.width(94.dp).height(24.dp),
+                onValueChangeFinished = {},
+                modifier = Modifier.width(94.dp).height(18.dp),
             )
 
-            IconButton(onClick = onOpenFullscreen, modifier = Modifier.size(30.dp)) {
+            IconButton(
+                onClick = onOpenFullscreen,
+                enabled = track != null,
+                modifier = Modifier.size(30.dp),
+            ) {
                 Icon(
                     Icons.Default.Fullscreen,
                     contentDescription = "Fullscreen Now Playing",
-                    tint = tint.muted,
+                    tint = if (track != null) tint.muted else tint.muted.copy(alpha = 0.35f),
                     modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SpotifyTrackSlider(
+    value: Float,
+    enabled: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    thumbColor: Color,
+    alwaysShowThumb: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var dragging by remember { mutableStateOf(false) }
+    val clamped = value.coerceIn(0f, 1f)
+    val showThumb = enabled && (alwaysShowThumb || hovered || dragging)
+
+    Box(
+        modifier = modifier
+            .hoverable(interaction)
+            .then(
+                if (enabled) {
+                    Modifier
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                onValueChange(frac)
+                                onValueChangeFinished()
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    dragging = true
+                                    val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    onValueChange(frac)
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    onValueChange(frac)
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    onValueChangeFinished()
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    onValueChangeFinished()
+                                },
+                            )
+                        }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().alpha(if (enabled) 1f else 0.45f)) {
+            val trackH = 4.dp.toPx()
+            val radius = CornerRadius(trackH / 2f, trackH / 2f)
+            val cy = size.height / 2f
+            val thumbR = if (showThumb) 5.5.dp.toPx() else 0f
+            val pad = 6.dp.toPx()
+            val trackW = (size.width - pad * 2).coerceAtLeast(1f)
+
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(pad, cy - trackH / 2f),
+                size = Size(trackW, trackH),
+                cornerRadius = radius,
+            )
+            val activeW = trackW * clamped
+            if (activeW > 0.5f) {
+                drawRoundRect(
+                    color = if (hovered || dragging) activeColor else activeColor.copy(alpha = 0.9f),
+                    topLeft = Offset(pad, cy - trackH / 2f),
+                    size = Size(activeW, trackH),
+                    cornerRadius = radius,
+                )
+            }
+            if (showThumb) {
+                drawCircle(
+                    color = thumbColor,
+                    radius = thumbR,
+                    center = Offset(pad + activeW, cy),
                 )
             }
         }

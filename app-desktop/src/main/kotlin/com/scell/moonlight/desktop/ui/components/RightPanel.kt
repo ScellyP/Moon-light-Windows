@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scell.moonlight.audio.PlaybackState
@@ -53,6 +56,7 @@ import com.scell.moonlight.model.Track
 @Composable
 fun RightPanel(
     tab: RightPanelTab,
+    panelWidth: Dp = 308.dp,
     playback: PlaybackState,
     liked: Boolean,
     resolveTrack: (String) -> Track?,
@@ -68,7 +72,7 @@ fun RightPanel(
 
     Column(
         modifier = Modifier
-            .width(308.dp)
+            .width(panelWidth)
             .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
             .background(tint.panelBg)
@@ -144,7 +148,10 @@ private fun NowPlayingTabContent(
     val track = playback.currentTrack
     val cover = rememberTrackCover(track?.id)
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()

@@ -157,7 +157,8 @@ fun ColorWheelDialog(
                         .padding(top = 8.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(tint.hoverBg)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .trackTextInputFocus(),
                 )
             }
         },

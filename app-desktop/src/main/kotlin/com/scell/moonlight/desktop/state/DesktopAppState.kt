@@ -8,7 +8,7 @@ import com.scell.moonlight.audio.PlaybackState
 import com.scell.moonlight.audio.ResumeStore
 import com.scell.moonlight.audio.TrimUndo
 import com.scell.moonlight.desktop.audio.DesktopTray
-import com.scell.moonlight.desktop.audio.VlcAudioBackend
+import com.scell.moonlight.desktop.audio.FfmpegAudioBackend
 import com.scell.moonlight.desktop.audio.WindowsMediaSession
 import com.scell.moonlight.desktop.downloader.DownloadEngine
 import com.scell.moonlight.desktop.downloader.LoudnessWorker
@@ -89,7 +89,7 @@ class DesktopAppState(
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
 
-    private val backend = VlcAudioBackend()
+    private val backend = FfmpegAudioBackend()
     private val mediaSession = WindowsMediaSession().also { it.startHotkeys() }
     private val resumeStore = ResumeStore(File(appDataDir, "resume.json"))
     private val recentSearchesFile = File(appDataDir, "recent-searches.txt")
@@ -167,6 +167,12 @@ class DesktopAppState(
 
     private val _backupStatus = MutableStateFlow("")
     val backupStatus: StateFlow<String> = _backupStatus.asStateFlow()
+
+    private val _playlistShareStatus = MutableStateFlow("")
+    val playlistShareStatus: StateFlow<String> = _playlistShareStatus.asStateFlow()
+
+    private val _lastSharedZip = MutableStateFlow<File?>(null)
+    val lastSharedZip: StateFlow<File?> = _lastSharedZip.asStateFlow()
 
     private val _updateRelease = MutableStateFlow<AppUpdater.ReleaseInfo?>(null)
     val updateRelease: StateFlow<AppUpdater.ReleaseInfo?> = _updateRelease.asStateFlow()
@@ -316,6 +322,7 @@ class DesktopAppState(
             }
         }
         startWatchingRoot(File(settings.value.libraryRoot))
+        refreshTools()
         rescanLibrary()
         loadYtmHomeShelves()
         startPodcastPollingLoop()
@@ -510,7 +517,14 @@ class DesktopAppState(
     // ---- Downloads, Tools, Spotify & .moonlight Imports ------------------------------------------
 
     fun refreshTools() {
-        _toolStatus.value = toolManager.status()
+        val base = toolManager.status()
+        _toolStatus.value = base
+        scope.launch(Dispatchers.IO) {
+            val probed = toolManager.probeVersions(base)
+            withContext(Dispatchers.Main) {
+                _toolStatus.value = probed
+            }
+        }
     }
 
     fun installYtDlp() {
@@ -598,6 +612,17 @@ class DesktopAppState(
         val parsed = MoonlightFile.readFile(file)
         if (parsed == null) {
             _importStatus.value = "Not a valid .moonlight playlist file."
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            importParsedMoonlight(parsed, parsed.name)
+        }
+    }
+
+    fun importMoonlightText(rawText: String) {
+        val parsed = MoonlightFile.parse(rawText)
+        if (parsed == null) {
+            _importStatus.value = "Clipboard text does not look like a .moonlight playlist."
             return
         }
         scope.launch(Dispatchers.IO) {
@@ -833,6 +858,8 @@ class DesktopAppState(
         }
     }
 
+    fun hasCustomPlaylistCover(key: String): Boolean = playlistCovers.get(key) != null
+
     fun setPlaylistCover(key: String, rawBytes: ByteArray, x: Float, y: Float, size: Float) {
         scope.launch(Dispatchers.IO) {
             val cropped = ThumbnailFit.cropSquare(rawBytes, x, y, size) ?: return@launch
@@ -857,14 +884,27 @@ class DesktopAppState(
         }
     }
 
-    fun exportMoonlightFile(name: String, description: String, list: List<Track>, destination: File) {
+    fun exportMoonlightFile(name: String, description: String, list: List<Track>, destination: File? = null) {
         scope.launch(Dispatchers.IO) {
+            val outFile = destination ?: BackupManager.uniqueDownloadFile(name, "moonlight")
+            outFile.parentFile?.mkdirs()
             val (text, count) = MoonlightFile.build(name, description, list) { file ->
                 LibraryScanner.readSourceUrl(file)
             }
-            destination.writeText(text, Charsets.UTF_8)
-            withContext(Dispatchers.Main) { showBanner("Exported ${destination.name} ($count link(s))") }
+            outFile.writeText(text, Charsets.UTF_8)
+            withContext(Dispatchers.Main) {
+                _lastSharedZip.value = outFile
+                _playlistShareStatus.value =
+                    "Saved ${outFile.name} ($count ${if (count == 1) "link" else "links"}) to Downloads"
+                showBanner("Saved ${outFile.name} to Downloads ($count link(s))")
+            }
         }
+    }
+
+    fun sharePlaylistAsMoonlight(playlist: Playlist) {
+        val byRef = _tracks.value.associateBy { it.ref }
+        val plTracks = playlist.songs.mapNotNull { byRef[it.ref] }
+        exportMoonlightFile(playlist.name, playlist.description, plTracks)
     }
 
     // ---- Track Edits, MP3 Trim, Undo & File Ops --------------------------------------------------
@@ -890,7 +930,10 @@ class DesktopAppState(
     }
 
     fun revealInExplorer(track: Track) {
-        val file = File(track.id)
+        revealFileInExplorer(File(track.id))
+    }
+
+    fun revealFileInExplorer(file: File) {
         if (!file.exists()) return
         try {
             ProcessBuilder("explorer.exe", "/select,", file.absolutePath).start()
@@ -1141,6 +1184,27 @@ class DesktopAppState(
             _backupStatus.value = res.fold(
                 onSuccess = { "Backup saved: ${it.archive.name} (${it.songCount} songs, ${it.playlistCount} playlists)" },
                 onFailure = { "Backup failed: ${it.message}" },
+            )
+        }
+    }
+
+    fun sharePlaylistAsZip(playlist: Playlist) {
+        val root = File(settings.value.libraryRoot)
+        scope.launch(Dispatchers.IO) {
+            _lastSharedZip.value = null
+            _playlistShareStatus.value = "Packing \"${playlist.name}\"..."
+            val res = BackupManager.sharePlaylistZip(root, playlist) { msg ->
+                _playlistShareStatus.value = msg
+            }
+            res.fold(
+                onSuccess = { r ->
+                    _lastSharedZip.value = r.archive
+                    _playlistShareStatus.value =
+                        "Saved ${r.archive.name} (${r.songCount} ${if (r.songCount == 1) "song" else "songs"}) to Downloads"
+                },
+                onFailure = { err ->
+                    _playlistShareStatus.value = "Share failed: ${err.message}"
+                },
             )
         }
     }

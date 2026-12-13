@@ -41,11 +41,13 @@ class SettingsStore(private val file: File = defaultSettingsFile()) {
     private fun loadFromDisk(): AppSettings {
         val defaultRoot = ToolPaths.defaultLibraryRoot().toString()
         val obj = parse(file) ?: parse(File(file.path + ".bak")) ?: return AppSettings(libraryRoot = defaultRoot)
+        val version = obj.optInt("v", 1)
+        val migratedCoverTint = if (version < 2) true else obj.optBoolean("coverTint", true)
         return AppSettings(
             libraryRoot = obj.optString("libraryRoot").ifBlank { defaultRoot },
             userName = obj.optString("userName", ""),
             lightMode = obj.optBoolean("lightMode", false),
-            coverTint = obj.optBoolean("coverTint", false),
+            coverTint = migratedCoverTint,
             accentColor = obj.optInt("accentColor", 0),
             starPattern = obj.optString("starPattern", "off"),
             animatedSky = obj.optBoolean("animatedSky", false),
@@ -72,7 +74,7 @@ class SettingsStore(private val file: File = defaultSettingsFile()) {
                 file.copyTo(File(file.path + ".bak"), overwrite = true)
             }
             val obj = JSONObject()
-                .put("v", 1)
+                .put("v", 2)
                 .put("libraryRoot", s.libraryRoot)
                 .put("userName", s.userName)
                 .put("lightMode", s.lightMode)

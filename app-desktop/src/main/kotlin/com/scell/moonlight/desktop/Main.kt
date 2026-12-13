@@ -4,8 +4,13 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,6 +22,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -25,11 +38,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -41,11 +57,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
@@ -54,6 +72,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -80,8 +99,11 @@ import com.scell.moonlight.desktop.ui.components.BottomPlayerBar
 import com.scell.moonlight.desktop.ui.components.CustomTitleBar
 import com.scell.moonlight.desktop.ui.components.FullscreenNowPlaying
 import com.scell.moonlight.desktop.ui.components.LeftSidebar
+import com.scell.moonlight.desktop.ui.components.LocalTextInputFocus
 import com.scell.moonlight.desktop.ui.components.RightPanel
 import com.scell.moonlight.desktop.ui.components.Starfield
+import com.scell.moonlight.desktop.ui.components.TextInputFocusTracker
+import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import com.scell.moonlight.desktop.ui.screens.ArtistBrowseScreen
 import com.scell.moonlight.desktop.ui.screens.DetailScreen
 import com.scell.moonlight.desktop.ui.screens.DownloadsScreen
@@ -89,6 +111,8 @@ import com.scell.moonlight.desktop.ui.screens.DuplicateReviewScreen
 import com.scell.moonlight.desktop.ui.screens.HomeScreen
 import com.scell.moonlight.desktop.ui.screens.LibraryScreen
 import com.scell.moonlight.desktop.ui.screens.PodcastsScreen
+import com.scell.moonlight.desktop.ui.screens.SearchNavAction
+import com.scell.moonlight.desktop.ui.screens.SearchNavSignal
 import com.scell.moonlight.desktop.ui.screens.SearchScreen
 import com.scell.moonlight.desktop.ui.screens.SettingsView
 import com.scell.moonlight.library.SongSearch
@@ -96,6 +120,7 @@ import com.scell.moonlight.model.MoonlightInfo
 import com.scell.moonlight.model.Track
 import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Cursor
+import javax.swing.UIManager
 
 fun loadResourcePainter(path: String): Painter {
     val bytes = Thread.currentThread().contextClassLoader
@@ -106,9 +131,14 @@ fun loadResourcePainter(path: String): Painter {
 }
 
 fun main() {
+    try {
+        UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
+    } catch (_: Exception) {
+    }
     CrashReporter.install()
     application {
         val windowState = rememberWindowState(
+            placement = WindowPlacement.Maximized,
             size = DpSize(1280.dp, 820.dp),
             position = WindowPosition(Alignment.Center),
         )
@@ -134,7 +164,13 @@ fun main() {
         val tint = rememberDesktopTint(
             trackId = playback.currentTrack?.id,
             settings = settings,
-            loadCoverBytes = CoverImageCache::loadBytes,
+            loadCoverBytes = { id ->
+                if (id.startsWith("yt:")) {
+                    appState.ytStream.coverUrl(id)?.let(CoverImageCache::loadRemoteBytes)
+                } else {
+                    CoverImageCache.loadBytes(id)
+                }
+            },
         )
 
         Window(
@@ -144,7 +180,7 @@ fun main() {
             },
             state = windowState,
             undecorated = true,
-            title = "${MoonlightInfo.APP_NAME} — Desktop",
+            title = MoonlightInfo.APP_NAME,
             icon = appIcon,
         ) {
             MoonlightDesktopTheme(darkTheme = !settings.lightMode, tint = tint) {
@@ -205,6 +241,8 @@ fun WindowScope.MoonlightDesktopApp(
     val podcastBusy by appState.podcastBusy.collectAsState()
     val loudnessProgress by appState.loudnessProgress.collectAsState()
     val backupStatus by appState.backupStatus.collectAsState()
+    val playlistShareStatus by appState.playlistShareStatus.collectAsState()
+    val lastSharedZip by appState.lastSharedZip.collectAsState()
     val updateRelease by appState.updateRelease.collectAsState()
     val updateStatus by appState.updateStatus.collectAsState()
     val downloadedUpdateFile by appState.downloadedUpdateFile.collectAsState()
@@ -213,7 +251,21 @@ fun WindowScope.MoonlightDesktopApp(
     val showWhatsNew by appState.showWhatsNewDialog.collectAsState()
 
     val searchFocus = remember { FocusRequester() }
+    val textFocusTracker = remember { TextInputFocusTracker() }
+    var searchSignalSeq by remember { mutableLongStateOf(0L) }
+    var searchNavSignal by remember { mutableStateOf<SearchNavSignal?>(null) }
     var showCredits by remember { mutableStateOf(false) }
+    var leftSidebarWidth by remember { mutableStateOf(248.dp) }
+    var rightPanelWidth by remember { mutableStateOf(308.dp) }
+
+    fun sendSearchNav(action: SearchNavAction) {
+        if (route !is DesktopRoute.Search) appState.navigate(DesktopRoute.Search)
+        searchNavSignal = SearchNavSignal(++searchSignalSeq, action)
+    }
+
+    val tracksByRef = remember(tracks) { tracks.associateBy { it.ref } }
+    val likedTracks = remember(tracksByRef, likedRefs) { likedRefs.mapNotNull { tracksByRef[it] } }
+    val recentTracks = remember(tracksByRef, recentRefs) { recentRefs.mapNotNull { tracksByRef[it] } }
 
     val frameModifier = Modifier
         .fillMaxSize()
@@ -254,6 +306,21 @@ fun WindowScope.MoonlightDesktopApp(
                 }
                 event.isCtrlPressed && event.key == Key.DirectionDown -> {
                     appState.controller.setVolume(playback.volume - 0.05f); true
+                }
+                else -> false
+            }
+        }
+        .onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown || textFocusTracker.isFocused) return@onKeyEvent false
+            when {
+                route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.DirectionDown -> {
+                    sendSearchNav(SearchNavAction.STEP_DOWN); true
+                }
+                route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.DirectionUp -> {
+                    sendSearchNav(SearchNavAction.STEP_UP); true
+                }
+                route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.Enter -> {
+                    sendSearchNav(SearchNavAction.ACTIVATE); true
                 }
                 event.key == Key.Spacebar && !event.isCtrlPressed -> {
                     appState.controller.togglePlay(); true
@@ -297,6 +364,7 @@ fun WindowScope.MoonlightDesktopApp(
             }
         }
 
+    CompositionLocalProvider(LocalTextInputFocus provides textFocusTracker) {
     Box(modifier = frameModifier) {
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -308,53 +376,86 @@ fun WindowScope.MoonlightDesktopApp(
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
                 searchQuery = searchQuery,
-                moonPhaseName = moonPhase.name,
+                moonPhase = moonPhase,
                 scanning = scanning,
                 searchFocusRequester = searchFocus,
                 onBack = appState::goBack,
                 onForward = appState::goForward,
                 onSearchChange = appState::setSearchQuery,
+                onSearchStep = { delta ->
+                    sendSearchNav(if (delta >= 0) SearchNavAction.STEP_DOWN else SearchNavAction.STEP_UP)
+                },
+                onSearchActivate = { sendSearchNav(SearchNavAction.ACTIVATE) },
                 onRescan = appState::rescanLibrary,
                 onOpenSettings = { appState.navigate(DesktopRoute.Settings) },
                 onClose = onClose,
             )
 
-            Row(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LeftSidebar(
-                    activeRoute = route,
-                    collapsed = sidebarCollapsed,
-                    settings = settings,
-                    playlists = playlists,
-                    allSongCount = tracks.size,
-                    likedCount = likedRefs.size,
-                    recentCount = recentRefs.size,
-                    onToggleCollapse = appState::toggleSidebarCollapsed,
-                    onNavigate = appState::navigate,
-                    onCreatePlaylist = { name, desc -> appState.createPlaylist(name, desc) },
-                )
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val minCenterWidth = 360.dp
+                val dividerWidth = 8.dp
+                val handlesTotal = dividerWidth + if (showRightPanel) dividerWidth else 0.dp
+                val clampedRightWidth = if (showRightPanel) {
+                    rightPanelWidth.coerceIn(
+                        240.dp,
+                        (maxWidth - (if (sidebarCollapsed) 72.dp else 180.dp) - minCenterWidth - handlesTotal)
+                            .coerceAtLeast(240.dp),
+                    )
+                } else {
+                    0.dp
+                }
+                val maxLeftWidth = (maxWidth - clampedRightWidth - minCenterWidth - handlesTotal)
+                    .coerceAtLeast(180.dp)
+                val clampedLeftWidth = leftSidebarWidth.coerceIn(180.dp, maxLeftWidth.coerceAtMost(480.dp))
+                val currentLeftFootprint = if (sidebarCollapsed) 72.dp else clampedLeftWidth
+                val maxRightWidth = (maxWidth - currentLeftFootprint - minCenterWidth - handlesTotal)
+                    .coerceAtLeast(240.dp)
+                val density = LocalDensity.current
 
-                // Main Content Panel
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(tint.headerWash, tint.panelBg, tint.panelBg),
+                Row(modifier = Modifier.fillMaxSize()) {
+                    LeftSidebar(
+                        activeRoute = route,
+                        collapsed = sidebarCollapsed,
+                        expandedWidth = clampedLeftWidth,
+                        settings = settings,
+                        playlists = playlists,
+                        allSongCount = tracks.size,
+                        likedCount = likedTracks.size,
+                        recentCount = recentTracks.size,
+                        onToggleCollapse = appState::toggleSidebarCollapsed,
+                        onNavigate = appState::navigate,
+                        onCreatePlaylist = { name, desc -> appState.createPlaylist(name, desc) },
+                    )
+
+                    PaneResizeHandle(
+                        enabled = !sidebarCollapsed,
+                        onDragDeltaPx = { dx ->
+                            val deltaDp = (dx / density.density).dp
+                            val cap = maxLeftWidth.coerceAtMost(480.dp)
+                            leftSidebarWidth = (leftSidebarWidth.coerceIn(180.dp, cap) + deltaDp)
+                                .coerceIn(180.dp, cap)
+                        },
+                    )
+
+                    // Main Content Panel
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(tint.headerWash, tint.panelBg, tint.panelBg),
+                                ),
                             ),
-                        ),
-                ) {
+                    ) {
                     Starfield(settings = settings)
 
                     Crossfade(targetState = route) { current ->
                         when (current) {
                             DesktopRoute.Home -> HomeScreen(
                                 userName = settings.userName,
-                                moonPhaseName = moonPhase.name,
+                                moonPhase = moonPhase,
                                 tracks = tracks,
                                 playlists = playlists,
                                 likedRefs = likedRefs,
@@ -371,9 +472,11 @@ fun WindowScope.MoonlightDesktopApp(
                                 query = searchQuery,
                                 tracks = tracks,
                                 playlists = playlists,
+                                recentTracks = recentTracks,
                                 recentSearches = recentSearches,
                                 ytmSearchResult = ytmSearchResult,
                                 ytmSearchBusy = ytmSearchBusy,
+                                navSignal = searchNavSignal,
                                 onSearchYtm = appState::searchYtm,
                                 onPlayYtmTracks = appState::playYtmTracks,
                                 onDownloadYtmTrack = { yt -> appState.downloadYtmTracks(listOf(yt), null) },
@@ -403,23 +506,21 @@ fun WindowScope.MoonlightDesktopApp(
                             DesktopRoute.AllSongs -> DetailScreenForCollection(
                                 badge = "Library",
                                 title = "All Songs",
-                                description = "${tracks.size} stars in your sky",
+                                description = "${tracks.size} ${if (tracks.size == 1) "star" else "stars"} in your sky",
                                 coverKey = "@all",
+                                placeholderIcon = Icons.Default.MusicNote,
                                 list = tracks,
                                 appState = appState,
                                 playlists = playlists,
                                 currentTrackId = playback.currentTrack?.id,
                             )
                             DesktopRoute.LikedSongs -> {
-                                val likedTracks = remember(tracks, likedRefs) {
-                                    val byRef = tracks.associateBy { it.ref }
-                                    likedRefs.mapNotNull { byRef[it] }
-                                }
                                 DetailScreenForCollection(
                                     badge = "Collection",
                                     title = "Liked Songs",
-                                    description = "${likedTracks.size} favourites",
+                                    description = "${likedTracks.size} ${if (likedTracks.size == 1) "liked song" else "liked songs"}",
                                     coverKey = "@liked",
+                                    placeholderIcon = Icons.Default.Favorite,
                                     list = likedTracks,
                                     appState = appState,
                                     playlists = playlists,
@@ -427,15 +528,12 @@ fun WindowScope.MoonlightDesktopApp(
                                 )
                             }
                             DesktopRoute.RecentSongs -> {
-                                val recentTracks = remember(tracks, recentRefs) {
-                                    val byRef = tracks.associateBy { it.ref }
-                                    recentRefs.mapNotNull { byRef[it] }
-                                }
                                 DetailScreenForCollection(
                                     badge = "History",
                                     title = "Recently Played",
-                                    description = "${recentTracks.size} recent tracks",
+                                    description = "${recentTracks.size} recent ${if (recentTracks.size == 1) "track" else "tracks"}",
                                     coverKey = "@recent",
+                                    placeholderIcon = Icons.Default.History,
                                     list = recentTracks,
                                     appState = appState,
                                     playlists = playlists,
@@ -475,7 +573,7 @@ fun WindowScope.MoonlightDesktopApp(
                                     onSetPlaylistDescription = pl?.let { p -> { desc -> appState.setPlaylistDescription(p.name, desc) } },
                                     onSetPlaylistCover = pl?.let { p -> { bytes, x, y, sz -> appState.setPlaylistCover(p.id, bytes, x, y, sz) } },
                                     onClearPlaylistCover = pl?.let { p -> { appState.clearPlaylistCover(p.id) } },
-                                    onExportMoonlight = pl?.let { p -> { file -> appState.exportMoonlightFile(p.name, p.description, plTracks, file) } },
+                                    onExportMoonlight = pl?.let { p -> { appState.exportMoonlightFile(p.name, p.description, plTracks) } },
                                     onDeletePlaylist = pl?.let { p -> { appState.deletePlaylist(p.name) } },
                                     onSaveTrackEdit = appState::saveTrackEdit,
                                     onResetTrackEdit = appState::resetTrackEdit,
@@ -496,8 +594,9 @@ fun WindowScope.MoonlightDesktopApp(
                                 DetailScreenForCollection(
                                     badge = "Artist",
                                     title = current.artistName,
-                                    description = "${artistTracks.size} songs in your library",
+                                    description = "${artistTracks.size} ${if (artistTracks.size == 1) "song" else "songs"} in your library",
                                     coverKey = null,
+                                    placeholderIcon = Icons.Default.Person,
                                     list = artistTracks,
                                     appState = appState,
                                     playlists = playlists,
@@ -511,8 +610,9 @@ fun WindowScope.MoonlightDesktopApp(
                                 DetailScreenForCollection(
                                     badge = "Album",
                                     title = current.albumName,
-                                    description = "${albumTracks.size} songs",
+                                    description = "${albumTracks.size} ${if (albumTracks.size == 1) "song" else "songs"}",
                                     coverKey = null,
+                                    placeholderIcon = Icons.Default.Album,
                                     list = albumTracks,
                                     appState = appState,
                                     playlists = playlists,
@@ -526,8 +626,9 @@ fun WindowScope.MoonlightDesktopApp(
                                 DetailScreenForCollection(
                                     badge = "Genre",
                                     title = current.genreName,
-                                    description = "${genreTracks.size} songs",
+                                    description = "${genreTracks.size} ${if (genreTracks.size == 1) "song" else "songs"}",
                                     coverKey = null,
+                                    placeholderIcon = Icons.Default.Category,
                                     list = genreTracks,
                                     appState = appState,
                                     playlists = playlists,
@@ -571,13 +672,20 @@ fun WindowScope.MoonlightDesktopApp(
                             )
                             DesktopRoute.Settings -> SettingsView(
                                 settings = settings,
+                                tracks = tracks,
+                                playlists = playlists,
+                                podcastChannels = podcastChannels,
                                 coverFitStatus = coverFitStatus,
                                 hasYtmCookies = hasYtmCookies,
                                 loudnessProgress = loudnessProgress,
                                 backupStatus = backupStatus,
+                                playlistShareStatus = playlistShareStatus,
+                                lastSharedZip = lastSharedZip,
+                                importStatus = importStatus,
                                 updateRelease = updateRelease,
                                 updateStatus = updateStatus,
                                 downloadedUpdateFile = downloadedUpdateFile,
+                                hasCustomPlaylistCover = appState::hasCustomPlaylistCover,
                                 onUpdateSettings = appState::updateSettings,
                                 onRescanLibrary = appState::rescanLibrary,
                                 onFitAllCovers = appState::fitAllCovers,
@@ -585,6 +693,15 @@ fun WindowScope.MoonlightDesktopApp(
                                     appState.scanDuplicates()
                                     appState.navigate(DesktopRoute.Duplicates)
                                 },
+                                onOpenPodcasts = { appState.navigate(DesktopRoute.Podcasts) },
+                                onSetPlaylistCover = appState::setPlaylistCover,
+                                onClearPlaylistCover = appState::clearPlaylistCover,
+                                onSharePlaylistZip = appState::sharePlaylistAsZip,
+                                onSharePlaylistMoonlight = appState::sharePlaylistAsMoonlight,
+                                onRevealFile = appState::revealFileInExplorer,
+                                onImportSpotify = appState::importSpotifyUrl,
+                                onImportMoonlightFile = appState::importMoonlightFile,
+                                onImportMoonlightText = appState::importMoonlightText,
                                 onImportYtmCookies = appState::importYoutubeCookies,
                                 onClearYtmCookies = appState::clearYoutubeCookies,
                                 onAnalyseLoudness = { appState.analyseLibraryLoudness(retryFailed = false) },
@@ -621,20 +738,32 @@ fun WindowScope.MoonlightDesktopApp(
                     }
                 }
 
-                if (showRightPanel) {
-                    RightPanel(
-                        tab = rightPanelTab,
-                        playback = playback,
-                        liked = playback.currentTrack?.let(appState::isLiked) == true,
-                        resolveTrack = appState.controller::trackById,
-                        onSelectTab = { appState.toggleRightPanel(it) },
-                        onClosePanel = { appState.toggleRightPanel(null) },
-                        onToggleLike = { playback.currentTrack?.let(appState::toggleLike) },
-                        onCycleLoop = appState.controller::cycleLoop,
-                        onPlayQueueIndex = appState.controller::playQueueIndex,
-                        onMoveQueueItem = { from, to -> appState.controller.moveInQueue(from, to) },
-                        onRemoveQueueItem = { id -> appState.controller.removeFromQueue(id) },
-                    )
+                    if (showRightPanel) {
+                        PaneResizeHandle(
+                            enabled = true,
+                            onDragDeltaPx = { dx ->
+                                val deltaDp = (dx / density.density).dp
+                                val cap = maxRightWidth.coerceAtMost(540.dp)
+                                rightPanelWidth = (rightPanelWidth.coerceIn(240.dp, cap) - deltaDp)
+                                    .coerceIn(240.dp, cap)
+                            },
+                        )
+
+                        RightPanel(
+                            tab = rightPanelTab,
+                            panelWidth = clampedRightWidth,
+                            playback = playback,
+                            liked = playback.currentTrack?.let(appState::isLiked) == true,
+                            resolveTrack = appState.controller::trackById,
+                            onSelectTab = { appState.toggleRightPanel(it) },
+                            onClosePanel = { appState.toggleRightPanel(null) },
+                            onToggleLike = { playback.currentTrack?.let(appState::toggleLike) },
+                            onCycleLoop = appState.controller::cycleLoop,
+                            onPlayQueueIndex = appState.controller::playQueueIndex,
+                            onMoveQueueItem = { from, to -> appState.controller.moveInQueue(from, to) },
+                            onRemoveQueueItem = { id -> appState.controller.removeFromQueue(id) },
+                        )
+                    }
                 }
             }
 
@@ -657,6 +786,7 @@ fun WindowScope.MoonlightDesktopApp(
                 onSetSleepTimer = appState.controller::setSleepTimer,
                 onToggleRightPanel = appState::toggleRightPanel,
                 onOpenFullscreen = { appState.setFullscreenNowPlaying(true) },
+                onClearStatus = appState.controller::clearStatusMessage,
             )
         }
 
@@ -733,6 +863,62 @@ fun WindowScope.MoonlightDesktopApp(
             )
         }
     }
+    }
+}
+
+@Composable
+private fun PaneResizeHandle(
+    enabled: Boolean,
+    onDragDeltaPx: (Float) -> Unit,
+) {
+    val tint = LocalDesktopTint.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var dragging by remember { mutableStateOf(false) }
+    val latestOnDrag by rememberUpdatedState(onDragDeltaPx)
+
+    Box(
+        modifier = Modifier
+            .width(8.dp)
+            .fillMaxHeight()
+            .then(
+                if (enabled) {
+                    Modifier
+                        .hoverable(interaction)
+                        .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragging = true },
+                                onDragEnd = { dragging = false },
+                                onDragCancel = { dragging = false },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    latestOnDrag(dragAmount)
+                                },
+                            )
+                        }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (enabled) {
+            Box(
+                modifier = Modifier
+                    .width(if (hovered || dragging) 3.dp else 2.dp)
+                    .height(if (hovered || dragging) 64.dp else 32.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        when {
+                            dragging -> tint.accent
+                            hovered -> tint.accent.copy(alpha = 0.75f)
+                            else -> Color.Transparent
+                        },
+                    ),
+            )
+        }
+    }
 }
 
 @Composable
@@ -741,6 +927,7 @@ private fun DetailScreenForCollection(
     title: String,
     description: String,
     coverKey: String?,
+    placeholderIcon: ImageVector = Icons.AutoMirrored.Filled.QueueMusic,
     list: List<Track>,
     appState: DesktopAppState,
     playlists: List<com.scell.moonlight.model.Playlist>,
@@ -752,6 +939,7 @@ private fun DetailScreenForCollection(
         description = description,
         playlist = null,
         playlistCoverKey = coverKey,
+        placeholderIcon = placeholderIcon,
         availableTracks = list,
         allPlaylists = playlists,
         currentTrackId = currentTrackId,
@@ -849,6 +1037,7 @@ private fun WelcomeNameDialog(onDone: (String) -> Unit) {
                     onValueChange = { if (it.length <= 16) name = it },
                     label = { Text("Your name") },
                     singleLine = true,
+                    modifier = Modifier.trackTextInputFocus(),
                 )
             }
         },

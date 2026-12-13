@@ -45,9 +45,39 @@ object CoverImageCache {
             size > MAX_ENTRIES
     }
 
+    private val remoteByteCache = object : LinkedHashMap<String, ByteArray?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray?>): Boolean =
+            size > MAX_ENTRIES
+    }
+
     private val remoteBitmapCache = object : LinkedHashMap<String, ImageBitmap?>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>): Boolean =
             size > MAX_ENTRIES
+    }
+
+    fun loadRemoteBytes(url: String): ByteArray? {
+        if (url.isBlank()) return null
+        synchronized(remoteByteCache) {
+            if (remoteByteCache.containsKey(url)) return remoteByteCache[url]
+        }
+        val bytes = try {
+            val conn = (java.net.URI.create(url).toURL().openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            try {
+                if (conn.responseCode in 200..299) conn.inputStream.readBytes() else null
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        synchronized(remoteByteCache) {
+            remoteByteCache[url] = bytes
+        }
+        return bytes
     }
 
     fun loadRemoteBitmap(url: String): ImageBitmap? {
@@ -55,24 +85,7 @@ object CoverImageCache {
         synchronized(remoteBitmapCache) {
             if (remoteBitmapCache.containsKey(url)) return remoteBitmapCache[url]
         }
-        val bmp = try {
-            val conn = (java.net.URI.create(url).toURL().openConnection() as java.net.HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-            }
-            try {
-                if (conn.responseCode in 200..299) {
-                    decodeBitmap(conn.inputStream.readBytes())
-                } else {
-                    null
-                }
-            } finally {
-                conn.disconnect()
-            }
-        } catch (_: Throwable) {
-            null
-        }
+        val bmp = decodeBitmap(loadRemoteBytes(url))
         synchronized(remoteBitmapCache) {
             remoteBitmapCache[url] = bmp
         }

@@ -23,6 +23,8 @@ class ToolManager(
         val ytdlp: File?,
         val ffmpeg: File?,
         val ffprobe: File?,
+        val ytdlpVersion: String? = null,
+        val ffmpegVersion: String? = null,
     ) {
         val ready: Boolean get() = ytdlp != null && ffmpeg != null
     }
@@ -32,6 +34,29 @@ class ToolManager(
         ffmpeg = findTool("ffmpeg.exe"),
         ffprobe = findTool("ffprobe.exe"),
     )
+
+    fun probeVersions(status: Status = status()): Status = status.copy(
+        ytdlpVersion = status.ytdlp?.let { readToolVersion(it, "--version") },
+        ffmpegVersion = status.ffmpeg?.let { readFfmpegVersion(it) },
+    )
+
+    private fun readToolVersion(exe: File, arg: String): String? = try {
+        val proc = ProcessBuilder(exe.absolutePath, arg).redirectErrorStream(true).start()
+        val out = proc.inputStream.bufferedReader().readText().trim()
+        if (proc.waitFor(5, TimeUnit.SECONDS) && proc.exitValue() == 0) {
+            out.lineSequence().firstOrNull()?.trim()?.take(40)?.ifBlank { null }
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun readFfmpegVersion(exe: File): String? {
+        val firstLine = readToolVersion(exe, "-version") ?: return null
+        val match = Regex("""ffmpeg version\s+([^\s]+)""", RegexOption.IGNORE_CASE).find(firstLine)
+        return match?.groupValues?.getOrNull(1)?.take(32) ?: firstLine.take(32)
+    }
 
     fun findTool(exeName: String): File? {
         val localTools = ToolPaths.libraryToolsDir(libraryRoot.toPath()).toFile()

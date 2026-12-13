@@ -15,13 +15,13 @@ class SettingsStoreTest {
     fun persistsAndReloadsSettingsAtomically() {
         val file = File(tempDir, "settings.json")
         val store = SettingsStore(file)
-        assertFalse(store.current.coverTint)
+        assertTrue(store.current.coverTint)
         assertEquals("off", store.current.starPattern)
 
         store.update {
             it.copy(
                 userName = "Chirag",
-                coverTint = true,
+                coverTint = false,
                 starPattern = "random",
                 animatedSky = true,
                 crossfadeSeconds = 6,
@@ -30,7 +30,7 @@ class SettingsStoreTest {
 
         val reloaded = SettingsStore(file)
         assertEquals("Chirag", reloaded.current.userName)
-        assertTrue(reloaded.current.coverTint)
+        assertFalse(reloaded.current.coverTint)
         assertEquals("random", reloaded.current.starPattern)
         assertTrue(reloaded.current.animatedSky)
         assertEquals(6, reloaded.current.crossfadeSeconds)

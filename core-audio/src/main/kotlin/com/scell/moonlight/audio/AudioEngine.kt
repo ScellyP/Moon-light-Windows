@@ -35,7 +35,7 @@ interface AudioBackendListener {
 }
 
 /**
- * Dual-player audio backend contract implemented by desktop-audio-vlc.
+ * Dual-player audio backend contract implemented by the desktop audio module.
  */
 interface AudioBackend {
     fun isAvailable(): Boolean
