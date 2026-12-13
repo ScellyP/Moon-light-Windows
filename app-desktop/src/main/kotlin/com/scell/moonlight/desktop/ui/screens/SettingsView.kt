@@ -1,6 +1,7 @@
 package com.scell.moonlight.desktop.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,11 +56,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,7 +84,11 @@ import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.Track
 import com.scell.moonlight.network.AppUpdater
 import com.scell.moonlight.network.PodcastStore
+import com.scell.moonlight.sync.SyncServerStatus
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 import javax.swing.filechooser.FileNameExtensionFilter
@@ -108,6 +117,7 @@ fun SettingsView(
     updateRelease: AppUpdater.ReleaseInfo? = null,
     updateStatus: String = "",
     downloadedUpdateFile: File? = null,
+    syncStatus: SyncServerStatus = SyncServerStatus(),
     hasCustomPlaylistCover: (String) -> Boolean = { false },
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRescanLibrary: () -> Unit,
@@ -129,6 +139,10 @@ fun SettingsView(
     onCreateBackup: (File) -> Unit = {},
     onRestoreBackup: (File) -> Unit = {},
     onMirrorSettings: () -> Unit = {},
+    onSetLanSyncEnabled: (Boolean) -> Unit = {},
+    onStartLanSyncPairing: () -> Unit = {},
+    onCancelLanSyncPairing: () -> Unit = {},
+    onUnpairLanSyncDevice: (String) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onDownloadUpdate: (AppUpdater.ReleaseInfo) -> Unit = {},
     onInstallUpdate: (File) -> Unit = {},
@@ -881,6 +895,153 @@ fun SettingsView(
                         ) {
                             SpotifyPillButton("Export settings", onClick = onMirrorSettings)
                         }
+                    }
+                }
+            }
+
+            // LAN Sync (TLS 1.3 + mDNS)
+            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "tls")) {
+                SettingsSection("LAN Sync (Android ↔ PC)") {
+                    SettingSwitchRow(
+                        title = "Enable LAN Sync server",
+                        subtitle = if (syncStatus.running) {
+                            val hosts = syncStatus.hostAddresses.joinToString(", ").ifBlank { "127.0.0.1" }
+                            "HTTPS/TLS active on $hosts:${syncStatus.port}" + if (syncStatus.mdnsActive) " (mDNS advertised)" else ""
+                        } else {
+                            "Encrypted HTTPS + mDNS sync over local Wi-Fi with SHA-256 verification and .sync-trash protection"
+                        },
+                        checked = settings.lanSyncEnabled,
+                        onCheckedChange = onSetLanSyncEnabled,
+                    )
+
+                    val pairing = syncStatus.pairingSession
+                    SettingRow(
+                        title = "This PC (${syncStatus.deviceName.ifBlank { "Moonlight PC" }})",
+                        subtitle = if (syncStatus.certSha256.isNotBlank()) {
+                            "TLS Cert SHA-256: ${syncStatus.certSha256.take(20)}..."
+                        } else {
+                            "Enable LAN Sync or click Pair Phone to generate a pinned TLS certificate"
+                        },
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (syncStatus.certSha256.isNotBlank()) {
+                                SpotifyPillButton("Copy Cert Hash") {
+                                    clipboard.setText(AnnotatedString(syncStatus.certSha256))
+                                }
+                            }
+                            if (pairing == null) {
+                                SpotifyPillButton("Pair Phone", onClick = onStartLanSyncPairing)
+                            } else {
+                                SpotifyPillButton("Cancel Pairing", onClick = onCancelLanSyncPairing)
+                            }
+                        }
+                    }
+
+                    if (pairing != null) {
+                        val secsLeft = ((pairing.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                        Surface(
+                            color = tint.panelBg,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, tint.hoverBg),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            ) {
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.size(148.dp),
+                                ) {
+                                    Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                                        val n = pairing.qrSize.coerceAtLeast(1)
+                                        val cellW = size.width / n
+                                        val cellH = size.height / n
+                                        for (y in 0 until n) {
+                                            for (x in 0 until n) {
+                                                if (pairing.qrBits[y * n + x]) {
+                                                    drawRect(
+                                                        color = Color.Black,
+                                                        topLeft = Offset(x * cellW, y * cellH),
+                                                        size = Size(cellW + 0.5f, cellH + 0.5f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "Scan QR or enter PIN in Moonlight Android",
+                                        color = tint.text,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "PIN: ${pairing.pin}",
+                                        color = tint.accent,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    Text(
+                                        text = "Expires in ${secsLeft}s • ${syncStatus.hostAddresses.firstOrNull() ?: "127.0.0.1"}:${syncStatus.port}",
+                                        color = tint.muted,
+                                        fontSize = 12.sp,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SpotifyPillButton("Copy Pairing JSON") {
+                                            clipboard.setText(AnnotatedString(pairing.qrPayloadJson))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (syncStatus.pairedDevices.isEmpty()) {
+                        Text(
+                            text = "No paired devices yet. Click Pair Phone to start a 2-minute PIN + QR session.",
+                            color = tint.muted,
+                            fontSize = 12.sp,
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Paired devices (${syncStatus.pairedDevices.size})",
+                                color = tint.text,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
+                            syncStatus.pairedDevices.forEach { dev ->
+                                val syncText = if (dev.lastSyncAtMs > 0L) {
+                                    "Last synced ${fmt.format(Date(dev.lastSyncAtMs))}"
+                                } else {
+                                    "Paired, not synced yet"
+                                }
+                                SettingRow(
+                                    title = "${dev.deviceName} (${dev.platform})",
+                                    subtitle = "$syncText • ID: ${dev.deviceId}",
+                                ) {
+                                    SpotifyPillButton("Unpair") { onUnpairLanSyncDevice(dev.deviceId) }
+                                }
+                            }
+                        }
+                    }
+
+                    val statusLine = syncStatus.lastError?.let { "Error: $it" } ?: syncStatus.lastSyncMessage
+                    if (statusLine.isNotBlank()) {
+                        Text(
+                            text = statusLine,
+                            color = if (syncStatus.lastError != null) Color(0xFFEB5757) else tint.muted,
+                            fontSize = 12.sp,
+                        )
                     }
                 }
             }

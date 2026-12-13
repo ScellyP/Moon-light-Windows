@@ -330,6 +330,69 @@ class PodcastStore(
     }
 
     @Synchronized
+    fun mergeFromSync(
+        incomingId: String,
+        incomingName: String,
+        auto: Boolean,
+        wifiOnly: Boolean,
+        keep: Int,
+        speed: Double,
+        seen: List<String>,
+        listened: List<String>,
+        episodeProgress: Map<String, Pair<Int, Boolean>>,
+    ) {
+        val current = _channels.value
+        val existing = current.firstOrNull { it.id == incomingId }
+        val next = if (existing == null) {
+            val ch = Channel(
+                id = incomingId,
+                name = incomingName.ifBlank { incomingId },
+                auto = auto,
+                wifiOnly = wifiOnly,
+                keep = keep.coerceIn(0, 50),
+                speed = speed.coerceIn(0.5, 3.0),
+                seen = seen.distinct().takeLast(MAX_SEEN),
+                listened = listened.distinct().takeLast(STACK_LIMIT),
+                episodes = episodeProgress.map { (vid, prog) ->
+                    Episode(
+                        videoId = vid,
+                        title = vid,
+                        publishedMs = 0L,
+                        positionSec = prog.first.coerceAtLeast(0),
+                        finished = prog.second,
+                    )
+                },
+            )
+            listOf(ch) + current
+        } else {
+            current.map { ch ->
+                if (ch.id != incomingId) ch
+                else {
+                    val mergedSeen = (ch.seen + seen).distinct().takeLast(MAX_SEEN)
+                    val mergedListened = (ch.listened + listened).distinct().takeLast(STACK_LIMIT)
+                    val epMap = ch.episodes.associateBy { it.videoId }.toMutableMap()
+                    for ((vid, prog) in episodeProgress) {
+                        val old = epMap[vid]
+                        if (old != null) {
+                            epMap[vid] = old.copy(
+                                positionSec = maxOf(old.positionSec, prog.first.coerceAtLeast(0)),
+                                finished = old.finished || prog.second || vid in mergedListened,
+                            )
+                        }
+                    }
+                    ch.copy(
+                        name = incomingName.ifBlank { ch.name },
+                        seen = mergedSeen,
+                        listened = mergedListened,
+                        episodes = epMap.values.sortedByDescending { it.publishedMs }.take(MAX_EPISODES),
+                    )
+                }
+            }
+        }
+        updateChannels(next)
+    }
+
+    @Synchronized
     private fun updateChannels(next: List<Channel>) {
         _channels.value = next
         saveToDisk(next)

@@ -246,6 +246,7 @@ fun WindowScope.MoonlightDesktopApp(
     val updateRelease by appState.updateRelease.collectAsState()
     val updateStatus by appState.updateStatus.collectAsState()
     val downloadedUpdateFile by appState.downloadedUpdateFile.collectAsState()
+    val syncStatus by appState.syncStatus.collectAsState()
     val pendingCrash by appState.pendingCrashReport.collectAsState()
     val showWelcome by appState.showWelcomeDialog.collectAsState()
     val showWhatsNew by appState.showWhatsNewDialog.collectAsState()
@@ -378,6 +379,7 @@ fun WindowScope.MoonlightDesktopApp(
                 searchQuery = searchQuery,
                 moonPhase = moonPhase,
                 scanning = scanning,
+                syncStatus = syncStatus,
                 searchFocusRequester = searchFocus,
                 onBack = appState::goBack,
                 onForward = appState::goForward,
@@ -387,6 +389,7 @@ fun WindowScope.MoonlightDesktopApp(
                 },
                 onSearchActivate = { sendSearchNav(SearchNavAction.ACTIVATE) },
                 onRescan = appState::rescanLibrary,
+                onOpenLanSync = { appState.navigate(DesktopRoute.Settings) },
                 onOpenSettings = { appState.navigate(DesktopRoute.Settings) },
                 onClose = onClose,
             )
@@ -685,6 +688,7 @@ fun WindowScope.MoonlightDesktopApp(
                                 updateRelease = updateRelease,
                                 updateStatus = updateStatus,
                                 downloadedUpdateFile = downloadedUpdateFile,
+                                syncStatus = syncStatus,
                                 hasCustomPlaylistCover = appState::hasCustomPlaylistCover,
                                 onUpdateSettings = appState::updateSettings,
                                 onRescanLibrary = appState::rescanLibrary,
@@ -709,6 +713,10 @@ fun WindowScope.MoonlightDesktopApp(
                                 onCreateBackup = appState::createBackupZip,
                                 onRestoreBackup = appState::restoreBackupZip,
                                 onMirrorSettings = appState::mirrorSettingsNow,
+                                onSetLanSyncEnabled = appState::setLanSyncEnabled,
+                                onStartLanSyncPairing = appState::startLanSyncPairing,
+                                onCancelLanSyncPairing = appState::cancelLanSyncPairing,
+                                onUnpairLanSyncDevice = appState::unpairLanSyncDevice,
                                 onCheckUpdates = { appState.checkForUpdates(silentIfUpToDate = false) },
                                 onDownloadUpdate = appState::downloadUpdate,
                                 onInstallUpdate = appState::installDownloadedUpdate,

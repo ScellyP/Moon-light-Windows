@@ -95,4 +95,6 @@ data class AppSettings(
     val downloadInDock: Boolean = true,
     val podcastShown: Boolean = true,
     val syncYtm: Boolean = false,
+    val lanSyncEnabled: Boolean = false,
+    val lanSyncPort: Int = 28443,
 )

@@ -64,6 +64,8 @@ class SettingsStore(private val file: File = defaultSettingsFile()) {
             downloadInDock = obj.optBoolean("downloadInDock", true),
             podcastShown = obj.optBoolean("podcastShown", true),
             syncYtm = obj.optBoolean("syncYtm", false),
+            lanSyncEnabled = obj.optBoolean("lanSyncEnabled", false),
+            lanSyncPort = obj.optInt("lanSyncPort", 28443).coerceIn(1024, 65535),
         )
     }
 
@@ -95,6 +97,8 @@ class SettingsStore(private val file: File = defaultSettingsFile()) {
                 .put("downloadInDock", s.downloadInDock)
                 .put("podcastShown", s.podcastShown)
                 .put("syncYtm", s.syncYtm)
+                .put("lanSyncEnabled", s.lanSyncEnabled)
+                .put("lanSyncPort", s.lanSyncPort)
             val text = obj.toString(2)
             val tmp = File(file.path + ".tmp")
             tmp.writeText(text, Charsets.UTF_8)

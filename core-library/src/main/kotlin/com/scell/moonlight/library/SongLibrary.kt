@@ -390,6 +390,12 @@ class SongLibrary(
         return softDeleteId(id)
     }
 
+    @Synchronized
+    fun softDeleteById(id: String): Boolean {
+        if (!validId(id)) return false
+        return softDeleteId(id)
+    }
+
     private fun softDeleteId(id: String): Boolean {
         return try {
             val trash = File(playlistsDir, ".deleted")

@@ -37,6 +37,9 @@ import com.scell.moonlight.network.YtMusicAuth
 import com.scell.moonlight.network.YtMusicBrowse
 import com.scell.moonlight.network.YtStream
 import com.scell.moonlight.network.YtSync
+import com.scell.moonlight.sync.LanSyncManager
+import com.scell.moonlight.sync.SyncProtocol
+import com.scell.moonlight.sync.SyncServerStatus
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +130,22 @@ class DesktopAppState(
 
     val ytStream = YtStream(fallbackResolver = { vid -> downloadEngine.resolveStreamUrl(vid) })
     private val ytSync = YtSync(appDataDir = appDataDir, isEnabled = { settings.value.syncYtm })
+
+    private val lanSyncManager = LanSyncManager(
+        libraryRoot = File(settings.value.libraryRoot),
+        syncDir = File(appDataDir, "sync"),
+        podcastStore = podcastStore,
+        port = settings.value.lanSyncPort,
+        onLibraryChanged = {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    songMemory.reload()
+                }
+                rescanLibrary()
+            }
+        },
+    )
+    val syncStatus: StateFlow<SyncServerStatus> = lanSyncManager.status
 
     val controller: PlaybackController = PlaybackController(
         backend = backend,
@@ -327,6 +346,9 @@ class DesktopAppState(
         loadYtmHomeShelves()
         startPodcastPollingLoop()
         evaluateStartupDialogs()
+        if (settings.value.lanSyncEnabled) {
+            scope.launch(Dispatchers.IO) { lanSyncManager.start() }
+        }
     }
 
     fun navigate(target: DesktopRoute) {
@@ -1136,6 +1158,64 @@ class DesktopAppState(
             refreshTools()
             startWatchingRoot(newRoot)
             rescanLibrary()
+            scope.launch(Dispatchers.IO) { lanSyncManager.updateLibraryRoot(newRoot) }
+        }
+        if (updated.lanSyncEnabled != prev.lanSyncEnabled) {
+            scope.launch(Dispatchers.IO) {
+                if (updated.lanSyncEnabled) {
+                    val res = lanSyncManager.start()
+                    if (res.isFailure) {
+                        withContext(Dispatchers.Main) {
+                            showBanner("LAN Sync failed to start: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+                        }
+                    }
+                } else {
+                    lanSyncManager.stop()
+                }
+            }
+        }
+    }
+
+    // ---- Phase 7: PC-Side LAN Sync (TLS + mDNS) --------------------------------------------------
+
+    fun setLanSyncEnabled(enabled: Boolean) {
+        updateSettings { it.copy(lanSyncEnabled = enabled) }
+    }
+
+    fun startLanSyncPairing() {
+        if (!settings.value.lanSyncEnabled) {
+            settingsStore.update { it.copy(lanSyncEnabled = true) }
+        }
+        scope.launch(Dispatchers.IO) {
+            val res = lanSyncManager.startPairing()
+            withContext(Dispatchers.Main) {
+                if (res.isFailure) {
+                    showBanner("Could not arm pairing: ${res.exceptionOrNull()?.message ?: "error"}")
+                }
+            }
+            // Keep pairing status refreshed until expiry or completion
+            while (isActive && lanSyncManager.status.value.pairingSession != null) {
+                delay(1000L)
+                lanSyncManager.refreshStatus()
+            }
+        }
+    }
+
+    fun cancelLanSyncPairing() {
+        lanSyncManager.cancelPairing()
+    }
+
+    fun unpairLanSyncDevice(deviceId: String) {
+        scope.launch(Dispatchers.IO) {
+            if (lanSyncManager.unpairDevice(deviceId)) {
+                withContext(Dispatchers.Main) { showBanner("Unpaired LAN Sync device") }
+            }
+        }
+    }
+
+    fun updateLanSyncDeviceName(name: String) {
+        scope.launch(Dispatchers.IO) {
+            lanSyncManager.updateDeviceName(name)
         }
     }
 
@@ -1419,6 +1499,7 @@ class DesktopAppState(
         }
         SettingsMirror.write(File(cur.libraryRoot), cur, channels)
         loudnessWorker.cancelBatch()
+        lanSyncManager.stop()
         watcher?.close()
         watcher = null
         tray.uninstall()

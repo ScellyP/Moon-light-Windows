@@ -74,6 +74,7 @@ import androidx.compose.ui.window.WindowState
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.library.MoonPhase
 import com.scell.moonlight.model.MoonlightInfo
+import com.scell.moonlight.sync.SyncServerStatus
 
 /**
  * Unified custom frameless titlebar blending seamlessly into the #000000 Spotify Desktop frame.
@@ -88,6 +89,7 @@ fun WindowScope.CustomTitleBar(
     searchQuery: String,
     moonPhase: MoonPhase.Info,
     scanning: Boolean,
+    syncStatus: SyncServerStatus = SyncServerStatus(),
     searchFocusRequester: FocusRequester,
     onBack: () -> Unit,
     onForward: () -> Unit,
@@ -95,6 +97,7 @@ fun WindowScope.CustomTitleBar(
     onSearchStep: (Int) -> Unit = {},
     onSearchActivate: () -> Unit = {},
     onRescan: () -> Unit,
+    onOpenLanSync: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -279,6 +282,50 @@ fun WindowScope.CustomTitleBar(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                             )
+                        }
+                    }
+
+                    if (syncStatus.running || syncStatus.pairedDevices.isNotEmpty() || syncStatus.lastError != null) {
+                        val dotColor = when {
+                            syncStatus.lastError != null -> Color(0xFFEB5757)
+                            syncStatus.pairingSession != null -> Color(0xFFF2C94C)
+                            syncStatus.running -> Color(0xFF1DB954)
+                            else -> tint.muted
+                        }
+                        val label = when {
+                            syncStatus.lastError != null -> "Sync Error"
+                            syncStatus.pairingSession != null -> "Pairing..."
+                            syncStatus.activeConnections > 0 -> "Syncing..."
+                            syncStatus.running -> if (syncStatus.pairedDevices.isEmpty()) "LAN Sync" else "Sync Ready (${syncStatus.pairedDevices.size})"
+                            else -> "Sync Off"
+                        }
+                        Surface(
+                            color = Color(0xFF141720),
+                            border = BorderStroke(1.dp, Color(0x28DCE6F7)),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenLanSync),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                                Text(
+                                    text = label,
+                                    color = Color(0xFFDCE4F2),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
                     }
 

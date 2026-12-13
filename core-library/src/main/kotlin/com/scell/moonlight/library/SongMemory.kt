@@ -83,6 +83,8 @@ class SongMemory(private val rootDir: File) {
 
     fun isLikedRef(ref: String): Boolean = ref in _likedRefs.value
 
+    fun likedAtMs(ref: String): Long = likedAt[ref] ?: 0L
+
     fun lastPlayedAt(ref: String): Long = playedAt[ref] ?: 0L
 
     fun detailsFor(ref: String): Row? = details[ref]
@@ -122,6 +124,31 @@ class SongMemory(private val rootDir: File) {
         (fav + rec).forEach { (ref, row) -> details[ref] = row }
         write("favorites.txt", FAV_HEADER, fav)
         write("recents.txt", REC_HEADER, rec)
+    }
+
+    @Synchronized
+    fun replaceFromSync(
+        likes: List<Pair<String, Row>>,
+        recents: List<Pair<String, Row>>,
+    ) {
+        val cleanLikes = likes.filter { MoonlightRefs.isSafeRef(it.first) }.distinctBy { it.first }
+        val cleanRecents = recents.filter { MoonlightRefs.isSafeRef(it.first) }.distinctBy { it.first }.take(MAX_RECENT)
+        likedAt.clear()
+        playedAt.clear()
+        details.clear()
+        cleanLikes.forEach { (ref, row) ->
+            details[ref] = row
+            if (row.t > 0L) likedAt[ref] = row.t
+        }
+        cleanRecents.forEach { (ref, row) ->
+            details[ref] = row
+            if (row.t > 0L) playedAt[ref] = row.t
+        }
+        loaded = true
+        _likedRefs.value = cleanLikes.map { it.first }
+        _recentRefs.value = cleanRecents.map { it.first }
+        write("favorites.txt", FAV_HEADER, cleanLikes)
+        write("recents.txt", REC_HEADER, cleanRecents)
     }
 
     private fun rowFor(ref: String, t: Long, trackLookup: (String) -> Track?): Row {

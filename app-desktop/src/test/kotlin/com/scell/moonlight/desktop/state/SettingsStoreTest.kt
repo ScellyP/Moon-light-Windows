@@ -25,6 +25,8 @@ class SettingsStoreTest {
                 starPattern = "random",
                 animatedSky = true,
                 crossfadeSeconds = 6,
+                lanSyncEnabled = true,
+                lanSyncPort = 28445,
             )
         }
 
@@ -34,5 +36,7 @@ class SettingsStoreTest {
         assertEquals("random", reloaded.current.starPattern)
         assertTrue(reloaded.current.animatedSky)
         assertEquals(6, reloaded.current.crossfadeSeconds)
+        assertTrue(reloaded.current.lanSyncEnabled)
+        assertEquals(28445, reloaded.current.lanSyncPort)
     }
 }

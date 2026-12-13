@@ -55,6 +55,39 @@ class SongEdits(private val file: File) {
     @Synchronized
     fun allKeys(): Set<String> = load().keySet().toSet()
 
+    @Synchronized
+    fun allEntries(): Map<String, Edit> {
+        val edits = load()
+        val out = LinkedHashMap<String, Edit>()
+        for (key in edits.keySet()) {
+            val obj = edits.optJSONObject(key) ?: continue
+            out[key] = Edit(
+                title = obj.optString("title"),
+                artist = obj.optString("artist"),
+                album = obj.optString("album"),
+            )
+        }
+        return out
+    }
+
+    @Synchronized
+    fun replaceAll(entries: Map<String, Edit>): Boolean {
+        val previous = cache
+        val next = JSONObject()
+        for ((key, edit) in entries) {
+            if (key.isBlank() || key.length > 300) continue
+            val entry = JSONObject()
+            clean(edit.title).let { if (it.isNotEmpty()) entry.put("title", it) }
+            clean(edit.artist).let { if (it.isNotEmpty()) entry.put("artist", it) }
+            clean(edit.album).let { if (it.isNotEmpty()) entry.put("album", it) }
+            if (entry.length() > 0) next.put(key, entry)
+        }
+        cache = next
+        if (write(next)) return true
+        cache = previous
+        return false
+    }
+
     private fun clean(s: String?): String = (s ?: "").replace(controlChars, " ").trim().take(MAX_LEN)
 
     @Synchronized
