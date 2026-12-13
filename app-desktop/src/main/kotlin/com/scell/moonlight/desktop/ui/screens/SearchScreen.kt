@@ -27,14 +27,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +60,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.state.DesktopRoute
 import com.scell.moonlight.desktop.state.rememberPlaylistCover
+import com.scell.moonlight.desktop.state.rememberRemoteCover
 import com.scell.moonlight.desktop.state.rememberTrackCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.library.SongSearch
 import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.Track
+import com.scell.moonlight.network.YtMusicBrowse
+import kotlinx.coroutines.delay
 
 private val BROWSE_PALETTE = listOf(
     Color(0xFF1E3264),
@@ -91,6 +99,11 @@ fun SearchScreen(
     tracks: List<Track>,
     playlists: List<Playlist>,
     recentSearches: List<String>,
+    ytmSearchResult: YtMusicBrowse.SearchResult? = null,
+    ytmSearchBusy: Boolean = false,
+    onSearchYtm: (String) -> Unit = {},
+    onPlayYtmTracks: (List<YtMusicBrowse.YtmTrack>, String) -> Unit = { _, _ -> },
+    onDownloadYtmTrack: (YtMusicBrowse.YtmTrack) -> Unit = {},
     onSelectRecent: (String) -> Unit,
     onCommitSearch: (String) -> Unit,
     onNavigate: (DesktopRoute) -> Unit,
@@ -183,14 +196,127 @@ fun SearchScreen(
     }
 
     if (query.trim().startsWith("@")) {
-        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("YouTube Music Online Search", color = tint.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "Searching YouTube Music for \"${query.trim().removePrefix("@")}\" arrives in Phase 5.",
-                    color = tint.muted,
-                    fontSize = 14.sp,
-                )
+        val cleanQuery = query.trim().removePrefix("@").trim()
+        LaunchedEffect(query) {
+            if (cleanQuery.length >= 2) {
+                delay(350)
+                onSearchYtm(query)
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("YouTube Music Online Search", color = tint.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                if (ytmSearchBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = tint.accent)
+                }
+            }
+            if (cleanQuery.length < 2) {
+                Text("Keep typing after @ to search artists and songs on YouTube Music...", color = tint.muted, fontSize = 14.sp)
+                return
+            }
+
+            ytmSearchResult?.didYouMean?.let { suggestion ->
+                TextButton(onClick = { onSelectRecent("@$suggestion") }) {
+                    Text("Did you mean \"$suggestion\"?", color = tint.accent, fontSize = 13.sp)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
+            ) {
+                val artists = ytmSearchResult?.artists.orEmpty()
+                val ytmTracks = ytmSearchResult?.tracks.orEmpty()
+
+                if (artists.isNotEmpty()) {
+                    item("ytm-artists") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Artists", color = tint.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(artists, key = { it.id }) { artist ->
+                                    val avatar = rememberRemoteCover(artist.avatarUrl)
+                                    Surface(
+                                        color = tint.cardBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .width(150.dp)
+                                            .clickable { onNavigate(DesktopRoute.YtmArtist(artist.id, artist.name)) },
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(86.dp).clip(CircleShape).background(tint.hoverBg),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (avatar != null) {
+                                                    Image(avatar, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                } else {
+                                                    Icon(Icons.Default.Person, null, tint = tint.muted, modifier = Modifier.size(34.dp))
+                                                }
+                                            }
+                                            Text(artist.name, color = tint.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (ytmTracks.isNotEmpty()) {
+                    item("ytm-songs-hdr") {
+                        Text("Songs", color = tint.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    items(ytmTracks, key = { it.videoId }) { ytTrack ->
+                        val cover = rememberRemoteCover(ytTrack.coverUrl)
+                        Surface(
+                            color = tint.cardBg,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPlayYtmTracks(ytmTracks, ytTrack.videoId) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)).background(tint.hoverBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (cover != null) {
+                                        Image(cover, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Icon(Icons.Default.MusicNote, null, tint = tint.muted, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ytTrack.title, color = tint.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val sub = listOfNotNull(ytTrack.artist.ifBlank { null }, ytTrack.album?.ifBlank { null }, ytTrack.duration?.ifBlank { null }).joinToString(" • ")
+                                    Text(sub, color = tint.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { onPlayYtmTracks(ytmTracks, ytTrack.videoId) }) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Stream", tint = tint.accent)
+                                }
+                                IconButton(onClick = { onDownloadYtmTrack(ytTrack) }) {
+                                    Icon(Icons.Default.Download, contentDescription = "Download MP3", tint = tint.text)
+                                }
+                            }
+                        }
+                    }
+                } else if (!ytmSearchBusy) {
+                    item("ytm-empty") {
+                        Text("No online matches found for \"$cleanQuery\".", color = tint.muted, fontSize = 13.sp)
+                    }
+                }
             }
         }
         return

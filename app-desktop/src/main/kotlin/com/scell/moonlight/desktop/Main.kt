@@ -74,10 +74,13 @@ import com.scell.moonlight.desktop.ui.components.FullscreenNowPlaying
 import com.scell.moonlight.desktop.ui.components.LeftSidebar
 import com.scell.moonlight.desktop.ui.components.RightPanel
 import com.scell.moonlight.desktop.ui.components.Starfield
+import com.scell.moonlight.desktop.ui.screens.ArtistBrowseScreen
 import com.scell.moonlight.desktop.ui.screens.DetailScreen
+import com.scell.moonlight.desktop.ui.screens.DownloadsScreen
 import com.scell.moonlight.desktop.ui.screens.DuplicateReviewScreen
 import com.scell.moonlight.desktop.ui.screens.HomeScreen
 import com.scell.moonlight.desktop.ui.screens.LibraryScreen
+import com.scell.moonlight.desktop.ui.screens.PodcastsScreen
 import com.scell.moonlight.desktop.ui.screens.SearchScreen
 import com.scell.moonlight.desktop.ui.screens.SettingsView
 import com.scell.moonlight.library.SongSearch
@@ -179,6 +182,16 @@ fun WindowScope.MoonlightDesktopApp(
     val rightPanelTab by appState.rightPanelTab.collectAsState()
     val fullscreen by appState.fullscreenNowPlaying.collectAsState()
     val sidebarCollapsed by appState.sidebarCollapsed.collectAsState()
+    val downloadJobs by appState.downloadJobs.collectAsState()
+    val podcastChannels by appState.podcastChannels.collectAsState()
+    val toolStatus by appState.toolStatus.collectAsState()
+    val toolInstalling by appState.toolInstalling.collectAsState()
+    val hasYtmCookies by appState.hasYtmCookies.collectAsState()
+    val ytmHomeShelves by appState.ytmHomeShelves.collectAsState()
+    val ytmSearchResult by appState.ytmSearchResult.collectAsState()
+    val ytmSearchBusy by appState.ytmSearchBusy.collectAsState()
+    val importStatus by appState.importStatus.collectAsState()
+    val podcastBusy by appState.podcastBusy.collectAsState()
 
     val searchFocus = remember { FocusRequester() }
     var showCredits by remember { mutableStateOf(false) }
@@ -327,6 +340,10 @@ fun WindowScope.MoonlightDesktopApp(
                                 playlists = playlists,
                                 likedRefs = likedRefs,
                                 recentRefs = recentRefs,
+                                podcastChannels = podcastChannels,
+                                ytmHomeShelves = ytmHomeShelves,
+                                onPlayPodcastEpisode = appState::playPodcastEpisode,
+                                onPlayYtmTracks = appState::playYtmTracks,
                                 onNavigate = appState::navigate,
                                 onPlayIds = appState.controller::play,
                                 onRescan = appState::rescanLibrary,
@@ -336,6 +353,11 @@ fun WindowScope.MoonlightDesktopApp(
                                 tracks = tracks,
                                 playlists = playlists,
                                 recentSearches = recentSearches,
+                                ytmSearchResult = ytmSearchResult,
+                                ytmSearchBusy = ytmSearchBusy,
+                                onSearchYtm = appState::searchYtm,
+                                onPlayYtmTracks = appState::playYtmTracks,
+                                onDownloadYtmTrack = { yt -> appState.downloadYtmTracks(listOf(yt), null) },
                                 onSelectRecent = appState::setSearchQuery,
                                 onCommitSearch = appState::commitSearchQuery,
                                 onNavigate = appState::navigate,
@@ -423,6 +445,7 @@ fun WindowScope.MoonlightDesktopApp(
                                     onToggleLike = appState::toggleLike,
                                     onAddNext = { t -> appState.controller.addNext(t.id) },
                                     onLoopSong = { t, ctx -> appState.controller.loopSong(t.id, ctx) },
+                                    onPlaySimilar = appState::playSimilarSongs,
                                     onAddToPlaylist = appState::addSongsToPlaylist,
                                     onCreateAndAddToPlaylist = { name, list ->
                                         if (appState.createPlaylist(name)) appState.addSongsToPlaylist(name, list)
@@ -492,17 +515,45 @@ fun WindowScope.MoonlightDesktopApp(
                                     currentTrackId = playback.currentTrack?.id,
                                 )
                             }
-                            DesktopRoute.Podcasts -> PhasePlaceholderView(
-                                title = "Podcasts",
-                                description = "Followed YouTube channels, 30-min background feed polling, per-channel speeds, and resume tracking arrive in Phase 5.",
+                            is DesktopRoute.YtmArtist -> ArtistBrowseScreen(
+                                artistId = current.artistId,
+                                artistName = current.artistName,
+                                loadSections = appState::loadArtistSections,
+                                loadSectionTracks = appState::loadSectionTracks,
+                                onPlayTracks = appState::playYtmTracks,
+                                onDownloadTracks = appState::downloadYtmTracks,
                             )
-                            DesktopRoute.Downloads -> PhasePlaceholderView(
-                                title = "Downloads & Imports",
-                                description = "yt-dlp / ffmpeg download wizard, chapter splitting, .moonlight import/export, and Spotify embed import arrive in Phase 5.",
+                            DesktopRoute.Podcasts -> PodcastsScreen(
+                                channels = podcastChannels,
+                                busy = podcastBusy,
+                                statusMessage = importStatus,
+                                onAddChannel = appState::addPodcastChannel,
+                                onRemoveChannel = appState::removePodcastChannel,
+                                onRefreshAll = { appState.refreshPodcasts(notify = false) },
+                                onUpdateOptions = appState::updatePodcastOptions,
+                                onPlayEpisode = appState::playPodcastEpisode,
+                                onDownloadEpisode = appState::downloadPodcastEpisode,
+                                onToggleListened = appState::togglePodcastListened,
+                            )
+                            DesktopRoute.Downloads -> DownloadsScreen(
+                                toolStatus = toolStatus,
+                                toolInstalling = toolInstalling,
+                                jobs = downloadJobs,
+                                importStatus = importStatus,
+                                onInstallYtDlp = appState::installYtDlp,
+                                onInstallFfmpeg = appState::installFfmpeg,
+                                onUpdateYtDlp = appState::updateYtDlp,
+                                onDownloadUrl = appState::downloadUrlOrPlaylist,
+                                onImportSpotify = appState::importSpotifyUrl,
+                                onImportMoonlightFile = appState::importMoonlightFile,
+                                onCancelJob = appState::cancelDownload,
+                                onCancelAll = appState::cancelAllDownloads,
+                                onClearFinished = appState::clearFinishedDownloads,
                             )
                             DesktopRoute.Settings -> SettingsView(
                                 settings = settings,
                                 coverFitStatus = coverFitStatus,
+                                hasYtmCookies = hasYtmCookies,
                                 onUpdateSettings = appState::updateSettings,
                                 onRescanLibrary = appState::rescanLibrary,
                                 onFitAllCovers = appState::fitAllCovers,
@@ -510,6 +561,8 @@ fun WindowScope.MoonlightDesktopApp(
                                     appState.scanDuplicates()
                                     appState.navigate(DesktopRoute.Duplicates)
                                 },
+                                onImportYtmCookies = appState::importYoutubeCookies,
+                                onClearYtmCookies = appState::clearYoutubeCookies,
                                 onOpenCredits = { showCredits = true },
                             )
                         }
@@ -652,6 +705,7 @@ private fun DetailScreenForCollection(
         onToggleLike = appState::toggleLike,
         onAddNext = { t -> appState.controller.addNext(t.id) },
         onLoopSong = { t, ctx -> appState.controller.loopSong(t.id, ctx) },
+        onPlaySimilar = appState::playSimilarSongs,
         onAddToPlaylist = appState::addSongsToPlaylist,
         onCreateAndAddToPlaylist = { name, chosen ->
             if (appState.createPlaylist(name)) appState.addSongsToPlaylist(name, chosen)
@@ -665,18 +719,6 @@ private fun DetailScreenForCollection(
         onRevealInExplorer = appState::revealInExplorer,
         onMoveToTrash = appState::moveTrackToTrash,
     )
-}
-
-@Composable
-private fun PhasePlaceholderView(title: String, description: String) {
-    val tint = LocalDesktopTint.current
-    Column(
-        modifier = Modifier.fillMaxSize().padding(28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(title, color = tint.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text(description, color = tint.muted, fontSize = 14.sp)
-    }
 }
 
 @Composable

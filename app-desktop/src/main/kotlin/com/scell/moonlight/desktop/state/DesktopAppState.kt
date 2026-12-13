@@ -8,6 +8,8 @@ import com.scell.moonlight.audio.TrimUndo
 import com.scell.moonlight.desktop.audio.DesktopTray
 import com.scell.moonlight.desktop.audio.VlcAudioBackend
 import com.scell.moonlight.desktop.audio.WindowsMediaSession
+import com.scell.moonlight.desktop.downloader.DownloadEngine
+import com.scell.moonlight.desktop.downloader.ToolManager
 import com.scell.moonlight.library.DuplicateFinder
 import com.scell.moonlight.library.LibraryScanner
 import com.scell.moonlight.library.LibraryWatcher
@@ -19,16 +21,25 @@ import com.scell.moonlight.library.SongMemory
 import com.scell.moonlight.library.SongSearch
 import com.scell.moonlight.library.ThumbnailFit
 import com.scell.moonlight.model.AppSettings
+import com.scell.moonlight.model.Id3Tag
 import com.scell.moonlight.model.MoonlightFile
 import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.Track
+import com.scell.moonlight.network.PodcastStore
+import com.scell.moonlight.network.SpotifyImport
+import com.scell.moonlight.network.YtMusicAuth
+import com.scell.moonlight.network.YtMusicBrowse
+import com.scell.moonlight.network.YtStream
+import com.scell.moonlight.network.YtSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Desktop
@@ -46,6 +57,7 @@ sealed class DesktopRoute {
     data class ArtistDetail(val artistName: String) : DesktopRoute()
     data class AlbumDetail(val albumName: String) : DesktopRoute()
     data class GenreDetail(val genreName: String) : DesktopRoute()
+    data class YtmArtist(val artistId: String, val artistName: String) : DesktopRoute()
     data object AllSongs : DesktopRoute()
     data object LikedSongs : DesktopRoute()
     data object RecentSongs : DesktopRoute()
@@ -57,8 +69,8 @@ enum class RightPanelTab {
 }
 
 /**
- * Central state holder wiring storage, scanner, audio controller, playlist/track ops,
- * duplicate review, MP3 trim + undo, cover fitting, and desktop navigation.
+ * Central state holder wiring storage, scanner, audio controller, YTM streaming/sync,
+ * yt-dlp downloader, podcasts, duplicate review, MP3 trim + undo, and desktop navigation.
  */
 class DesktopAppState(
     val settingsStore: SettingsStore = SettingsStore(),
@@ -84,6 +96,21 @@ class DesktopAppState(
     private val thumbnailFit = ThumbnailFit(appDataDir)
     private var watcher: LibraryWatcher? = null
 
+    private var toolManager = ToolManager(File(settings.value.libraryRoot))
+    private var downloadEngine = DownloadEngine(
+        libraryRoot = File(settings.value.libraryRoot),
+        appDataDir = appDataDir,
+        tools = toolManager,
+        onLibraryChanged = { scope.launch { rescanLibrary() } },
+    )
+    private var podcastStore = PodcastStore(
+        stateFile = File(appDataDir, "podcasts.json"),
+        podcastsRootDir = File(settings.value.libraryRoot, "Podcasts"),
+    )
+
+    val ytStream = YtStream(fallbackResolver = { vid -> downloadEngine.resolveStreamUrl(vid) })
+    private val ytSync = YtSync(appDataDir = appDataDir, isEnabled = { settings.value.syncYtm })
+
     val controller = PlaybackController(
         backend = backend,
         resumeStore = resumeStore,
@@ -91,20 +118,33 @@ class DesktopAppState(
         trackCoverLoader = { track ->
             if (track.id.startsWith("yt:")) null else CoverImageCache.loadBytes(track.id)
         },
+        streamUrlResolver = { track ->
+            withContext(Dispatchers.IO) { ytStream.resolve(track.id) }
+        },
+        onInvalidateStream = { id -> ytStream.invalidate(id) },
+        speedResolver = { track -> podcastStore.speedFor(track.id) },
         onTrackStarted = { track ->
+            ytSync.played(track)
             scope.launch(Dispatchers.IO) {
                 songMemory.recordPlayed(track) { ref ->
                     _tracks.value.firstOrNull { it.ref == ref }
                 }
                 refreshMemoryFlows()
             }
+            prefetchAheadStreams()
+        },
+        onTrackFinished = { track ->
+            podcastStore.markFinished(track.id)
         },
     ).apply {
         crossfadeSeconds = settings.value.crossfadeSeconds
         pauseAtZeroVolume = settings.value.pauseAtZeroVolume
+        setExternalTrackLookup { id -> ytStream.track(id) ?: podcastStore.findTrack(id) }
     }
 
     val playback: StateFlow<PlaybackState> = controller.state
+    val downloadJobs: StateFlow<List<DownloadEngine.DownloadJob>> = downloadEngine.jobs
+    val podcastChannels: StateFlow<List<PodcastStore.Channel>> = podcastStore.channels
 
     private val _tracks = MutableStateFlow<List<Track>>(emptyList())
     val tracks: StateFlow<List<Track>> = _tracks.asStateFlow()
@@ -127,6 +167,33 @@ class DesktopAppState(
     private val _moonPhase = MutableStateFlow(MoonPhase.now())
     val moonPhase: StateFlow<MoonPhase.Info> = _moonPhase.asStateFlow()
 
+    // Tools & YTM Auth status
+    private val _toolStatus = MutableStateFlow(toolManager.status())
+    val toolStatus: StateFlow<ToolManager.Status> = _toolStatus.asStateFlow()
+
+    private val _toolInstalling = MutableStateFlow<String?>(null)
+    val toolInstalling: StateFlow<String?> = _toolInstalling.asStateFlow()
+
+    private val _hasYtmCookies = MutableStateFlow(YtMusicAuth.hasCookies(appDataDir))
+    val hasYtmCookies: StateFlow<Boolean> = _hasYtmCookies.asStateFlow()
+
+    // YTM Online Home, Search & Artist Browse
+    private val _ytmHomeShelves = MutableStateFlow<List<YtMusicBrowse.Shelf>>(emptyList())
+    val ytmHomeShelves: StateFlow<List<YtMusicBrowse.Shelf>> = _ytmHomeShelves.asStateFlow()
+
+    private val _ytmSearchResult = MutableStateFlow<YtMusicBrowse.SearchResult?>(null)
+    val ytmSearchResult: StateFlow<YtMusicBrowse.SearchResult?> = _ytmSearchResult.asStateFlow()
+
+    private val _ytmSearchBusy = MutableStateFlow(false)
+    val ytmSearchBusy: StateFlow<Boolean> = _ytmSearchBusy.asStateFlow()
+
+    // Spotify / Playlist / Podcast feedback
+    private val _importStatus = MutableStateFlow("")
+    val importStatus: StateFlow<String> = _importStatus.asStateFlow()
+
+    private val _podcastBusy = MutableStateFlow(false)
+    val podcastBusy: StateFlow<Boolean> = _podcastBusy.asStateFlow()
+
     // Duplicate review state
     private val _duplicates = MutableStateFlow<List<DuplicateFinder.DuplicatePair>>(emptyList())
     val duplicates: StateFlow<List<DuplicateFinder.DuplicatePair>> = _duplicates.asStateFlow()
@@ -137,11 +204,9 @@ class DesktopAppState(
     private val _duplicateStatus = MutableStateFlow("")
     val duplicateStatus: StateFlow<String> = _duplicateStatus.asStateFlow()
 
-    // Batch cover fit status
     private val _coverFitStatus = MutableStateFlow("")
     val coverFitStatus: StateFlow<String> = _coverFitStatus.asStateFlow()
 
-    // Toast / feedback banner
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
 
@@ -186,12 +251,34 @@ class DesktopAppState(
         CoverImageCache.configure(appDataDir, File(settings.value.libraryRoot))
         tray.install()
         scope.launch {
+            var lastPodcastTrack: String? = null
+            var lastPodcastBucket = -1
+            var markedFinishedTrack: String? = null
             playback.collect { st ->
                 tray.updateNowPlaying(st.currentTrack, st.isPlaying)
+                val track = st.currentTrack ?: return@collect
+                val posSec = (st.positionMs / 1000L).toInt()
+                val durSec = (st.durationMs / 1000L).toInt()
+                val bucket = posSec / 3
+                if (lastPodcastTrack != track.id || bucket != lastPodcastBucket) {
+                    lastPodcastTrack = track.id
+                    lastPodcastBucket = bucket
+                    withContext(Dispatchers.IO) {
+                        if (podcastStore.findTrack(track.id) != null) {
+                            podcastStore.saveProgress(track.id, posSec, durSec)
+                            if (st.durationMs > 10_000L && st.positionMs >= st.durationMs - 4_000L && markedFinishedTrack != track.id) {
+                                markedFinishedTrack = track.id
+                                podcastStore.markFinished(track.id)
+                            }
+                        }
+                    }
+                }
             }
         }
         startWatchingRoot(File(settings.value.libraryRoot))
         rescanLibrary()
+        loadYtmHomeShelves()
+        startPodcastPollingLoop()
     }
 
     fun navigate(target: DesktopRoute) {
@@ -259,9 +346,380 @@ class DesktopAppState(
         _bannerMessage.value = message
     }
 
+    // ---- YTM Online Search, Streaming, Auth & Radio ----------------------------------------------
+
+    private fun ytmHeadersOrNull(): Map<String, String>? =
+        (YtMusicAuth.buildHeaders(appDataDir) as? YtMusicAuth.Result.Success)?.headers
+
+    fun loadYtmHomeShelves() {
+        scope.launch(Dispatchers.IO) {
+            val shelves = try {
+                YtMusicBrowse.homeShelves(ytmHeadersOrNull())
+            } catch (_: Exception) {
+                emptyList()
+            }
+            _ytmHomeShelves.value = shelves
+        }
+    }
+
+    fun searchYtm(rawQuery: String) {
+        val q = rawQuery.trim().removePrefix("@").trim()
+        if (q.isEmpty()) {
+            _ytmSearchResult.value = null
+            return
+        }
+        _ytmSearchBusy.value = true
+        scope.launch(Dispatchers.IO) {
+            val res = try {
+                YtMusicBrowse.search(q, ytmHeadersOrNull())
+            } catch (_: Exception) {
+                YtMusicBrowse.SearchResult()
+            }
+            withContext(Dispatchers.Main) {
+                _ytmSearchResult.value = res
+                _ytmSearchBusy.value = false
+            }
+        }
+    }
+
+    suspend fun loadArtistSections(artistId: String): List<YtMusicBrowse.Section> = withContext(Dispatchers.IO) {
+        try {
+            YtMusicBrowse.artistSections(artistId, ytmHeadersOrNull())
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun loadSectionTracks(
+        sectionId: String,
+        continuation: String? = null,
+        params: String? = null,
+    ): YtMusicBrowse.TracksPage = withContext(Dispatchers.IO) {
+        try {
+            YtMusicBrowse.sectionTracks(sectionId, continuation, ytmHeadersOrNull(), params)
+        } catch (_: Exception) {
+            YtMusicBrowse.TracksPage(emptyList(), null)
+        }
+    }
+
+    fun playYtmTracks(list: List<YtMusicBrowse.YtmTrack>, startVideoId: String) {
+        val registered = list.map { ytStream.register(it) }
+        val ids = registered.map { it.id }
+        controller.play(ids, "${YtStream.PREFIX}$startVideoId")
+    }
+
+    fun playSimilarSongs(track: Track) {
+        scope.launch(Dispatchers.IO) {
+            val vid = if (YtStream.isOnline(track.id)) {
+                YtStream.videoIdOf(track.id)
+            } else {
+                val url = LibraryScanner.readSourceUrl(File(track.id))
+                MoonlightFile.extractYouTubeId(url)
+            }
+            if (vid == null) {
+                withContext(Dispatchers.Main) { showBanner("No YouTube source link found for \"${track.title}\"") }
+                return@launch
+            }
+            val radioTracks = try {
+                YtMusicBrowse.radio(vid, ytmHeadersOrNull())
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (radioTracks.isEmpty()) {
+                withContext(Dispatchers.Main) { showBanner("Could not start similar songs radio") }
+                return@launch
+            }
+            val registered = radioTracks.map { ytStream.register(it) }
+            val ids = registered.map { it.id }
+            withContext(Dispatchers.Main) {
+                controller.play(ids, ids.first())
+                showBanner("Playing radio based on \"${track.title}\"")
+            }
+        }
+    }
+
+    fun downloadYtmTracks(list: List<YtMusicBrowse.YtmTrack>, playlistName: String?) {
+        downloadEngine.enqueueBatch(list, playlistName)
+        showBanner("Queued ${list.size} download(s)")
+    }
+
+    fun importYoutubeCookies(file: File) {
+        val ok = YtMusicAuth.importCookies(appDataDir, file)
+        _hasYtmCookies.value = YtMusicAuth.hasCookies(appDataDir)
+        showBanner(if (ok) "YouTube Music cookies imported" else "Invalid Netscape cookies.txt file")
+        if (ok) loadYtmHomeShelves()
+    }
+
+    fun clearYoutubeCookies() {
+        YtMusicAuth.clearCookies(appDataDir)
+        _hasYtmCookies.value = false
+        showBanner("YouTube Music cookies cleared")
+    }
+
+    private fun prefetchAheadStreams() {
+        val st = playback.value
+        val ahead = (1..3).mapNotNull { st.queueIds.getOrNull(st.queueIndex + it) }
+            .filter { YtStream.isOnline(it) && !ytStream.hasLink(it) }
+        if (ahead.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            for (id in ahead) ytStream.resolve(id)
+        }
+    }
+
+    // ---- Downloads, Tools, Spotify & .moonlight Imports ------------------------------------------
+
+    fun refreshTools() {
+        _toolStatus.value = toolManager.status()
+    }
+
+    fun installYtDlp() {
+        if (_toolInstalling.value != null) return
+        _toolInstalling.value = "Installing yt-dlp.exe..."
+        scope.launch(Dispatchers.IO) {
+            val res = toolManager.installYtDlp { pct ->
+                _toolInstalling.value = "Downloading yt-dlp.exe (${(pct * 100).toInt()}%)..."
+            }
+            withContext(Dispatchers.Main) {
+                _toolInstalling.value = null
+                refreshTools()
+                showBanner(res.fold({ "yt-dlp.exe installed" }, { "Install failed: ${it.message}" }))
+            }
+        }
+    }
+
+    fun installFfmpeg() {
+        if (_toolInstalling.value != null) return
+        _toolInstalling.value = "Installing ffmpeg.exe..."
+        scope.launch(Dispatchers.IO) {
+            val res = toolManager.installFfmpeg { pct ->
+                _toolInstalling.value = "Downloading ffmpeg (${(pct * 100).toInt()}%)..."
+            }
+            withContext(Dispatchers.Main) {
+                _toolInstalling.value = null
+                refreshTools()
+                showBanner(res.fold({ "ffmpeg.exe installed" }, { "Install failed: ${it.message}" }))
+            }
+        }
+    }
+
+    fun updateYtDlp() {
+        if (_toolInstalling.value != null) return
+        _toolInstalling.value = "Updating yt-dlp..."
+        scope.launch(Dispatchers.IO) {
+            val ok = toolManager.updateYtDlp(nightly = true)
+            withContext(Dispatchers.Main) {
+                _toolInstalling.value = null
+                showBanner(if (ok) "yt-dlp updated" else "yt-dlp update failed")
+            }
+        }
+    }
+
+    fun downloadUrlOrPlaylist(
+        rawInput: String,
+        titleOverride: String?,
+        playlistName: String?,
+        splitChapters: Boolean,
+    ) {
+        val urls = rawInput.lines().map { it.trim() }.filter { it.startsWith("http", ignoreCase = true) }
+        if (urls.isEmpty()) {
+            showBanner("Paste one or more YouTube / audio links")
+            return
+        }
+        val firstPlaylist = urls.firstNotNullOfOrNull { DownloadEngine.detectPlaylistLink(it) }
+        if (firstPlaylist != null && urls.size == 1) {
+            _importStatus.value = "Reading YouTube playlist..."
+            scope.launch(Dispatchers.IO) {
+                val res = downloadEngine.fetchPlaylistInfo(firstPlaylist)
+                res.fold(
+                    onSuccess = { parsed -> importParsedMoonlight(parsed, playlistName?.ifBlank { null } ?: parsed.name) },
+                    onFailure = { err ->
+                        withContext(Dispatchers.Main) {
+                            _importStatus.value = err.message ?: "Playlist read failed"
+                        }
+                    },
+                )
+            }
+            return
+        }
+        for (url in urls) {
+            downloadEngine.enqueueSong(
+                url = url,
+                titleOverride = if (urls.size == 1) titleOverride else null,
+                playlistName = playlistName,
+                splitChapters = splitChapters,
+                keepChapterSource = settings.value.keepChapterSource,
+            )
+        }
+        showBanner("Queued ${urls.size} download(s)")
+    }
+
+    fun importMoonlightFile(file: File) {
+        val parsed = MoonlightFile.readFile(file)
+        if (parsed == null) {
+            _importStatus.value = "Not a valid .moonlight playlist file."
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            importParsedMoonlight(parsed, parsed.name)
+        }
+    }
+
+    private suspend fun importParsedMoonlight(parsed: MoonlightFile.Parsed, targetPlaylist: String) {
+        val owned = HashSet<String>()
+        for (t in _tracks.value) {
+            val url = try {
+                Id3Tag.readSourceUrl(File(t.id))
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            MoonlightFile.extractYouTubeId(url)?.let { owned.add(it) }
+        }
+        val fresh = parsed.items.filter { it.videoId != null && it.videoId !in owned }.distinctBy { it.videoId }
+        val have = parsed.items.count { it.videoId != null && it.videoId in owned }
+        withContext(Dispatchers.Main) {
+            if (fresh.isEmpty()) {
+                _importStatus.value = if (have > 0) "All $have songs are already in your library." else "No YouTube links found."
+            } else {
+                val ytmTracks = fresh.map {
+                    YtMusicBrowse.YtmTrack(
+                        title = it.title.ifEmpty { "YouTube song" },
+                        artist = it.artist.ifEmpty { "Unknown" },
+                        album = null,
+                        duration = null,
+                        videoId = it.videoId!!,
+                        coverUrl = null,
+                    )
+                }
+                downloadEngine.enqueueBatch(ytmTracks, targetPlaylist)
+                _importStatus.value = "Downloading ${fresh.size} song(s) into \"$targetPlaylist\" (skipped $have already owned)."
+            }
+        }
+    }
+
+    fun importSpotifyUrl(urlOrUri: String) {
+        val parsedLink = SpotifyImport.parseLink(urlOrUri.trim())
+        if (parsedLink == null) {
+            _importStatus.value = "Enter a valid Spotify playlist or album link."
+            return
+        }
+        _importStatus.value = "Fetching Spotify track list..."
+        scope.launch(Dispatchers.IO) {
+            val parsed = SpotifyImport.fetch(parsedLink.first, parsedLink.second)
+            if (parsed == null || parsed.items.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    _importStatus.value = "Could not load Spotify playlist (must be public)."
+                }
+                return@launch
+            }
+            val summary = SpotifyImport.matchMissing(
+                parsed = parsed,
+                localLibrary = _tracks.value,
+                ytmHeaders = ytmHeadersOrNull(),
+                onProgress = { idx, total ->
+                    _importStatus.value = "Matching on YouTube Music ($idx/$total)..."
+                },
+            )
+            withContext(Dispatchers.Main) {
+                if (summary.matchedYtm.isNotEmpty()) {
+                    downloadEngine.enqueueBatch(summary.matchedYtm, summary.playlistName)
+                }
+                _importStatus.value = "Spotify \"${summary.playlistName}\": queued ${summary.matchedYtm.size} song(s), " +
+                    "skipped ${summary.alreadyOwned} owned, ${summary.unmatched.size} unmatched."
+            }
+        }
+    }
+
+    fun cancelDownload(id: String) = downloadEngine.cancelJob(id)
+    fun cancelAllDownloads() = downloadEngine.cancelAll()
+    fun clearFinishedDownloads() = downloadEngine.clearFinished()
+
+    // ---- Podcasts --------------------------------------------------------------------------------
+
+    private fun startPodcastPollingLoop() {
+        scope.launch {
+            while (isActive) {
+                delay(30L * 60_000L)
+                refreshPodcasts(notify = true)
+            }
+        }
+    }
+
+    fun addPodcastChannel(input: String) {
+        if (input.isBlank() || _podcastBusy.value) return
+        _podcastBusy.value = true
+        scope.launch(Dispatchers.IO) {
+            val res = podcastStore.addChannel(input)
+            withContext(Dispatchers.Main) {
+                _podcastBusy.value = false
+                res.fold(
+                    onSuccess = { ch -> showBanner("Followed ${ch.name}") },
+                    onFailure = { e -> showBanner(e.message ?: "Could not add channel") },
+                )
+            }
+        }
+    }
+
+    fun removePodcastChannel(channelId: String) = podcastStore.removeChannel(channelId)
+
+    fun updatePodcastOptions(channelId: String, auto: Boolean? = null, keep: Int? = null, speed: Double? = null, notify: Boolean? = null) {
+        podcastStore.updateChannelOptions(channelId, auto, keep, speed, notify)
+        controller.refreshSpeed()
+    }
+
+    fun refreshPodcasts(notify: Boolean = false) {
+        if (_podcastBusy.value) return
+        _podcastBusy.value = true
+        scope.launch(Dispatchers.IO) {
+            val fresh = podcastStore.refreshAll()
+            withContext(Dispatchers.Main) {
+                _podcastBusy.value = false
+                if (notify && fresh.isNotEmpty()) {
+                    fresh.forEach { (ch, eps) ->
+                        if (ch.notify) tray.showNotification("New episode: ${ch.name}", eps.first().title)
+                        if (ch.auto) {
+                            eps.take(3).forEach { ep -> downloadPodcastEpisode(ch, ep) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadPodcastEpisode(channel: PodcastStore.Channel, ep: PodcastStore.Episode) {
+        podcastStore.setEpisodeState(channel.id, ep.videoId, "downloading")
+        downloadEngine.enqueuePodcastEpisode(ep.videoId, ep.title, podcastStore.channelDir(channel.name)) { res ->
+            res.fold(
+                onSuccess = { file ->
+                    podcastStore.setEpisodeState(channel.id, ep.videoId, "done", path = file.absolutePath)
+                },
+                onFailure = { err ->
+                    podcastStore.setEpisodeState(channel.id, ep.videoId, "failed", message = err.message, incrementTries = true)
+                },
+            )
+        }
+    }
+
+    fun playPodcastEpisode(channel: PodcastStore.Channel, ep: PodcastStore.Episode) {
+        val tracks = channel.episodes.map { podcastStore.toTrack(channel, it) }
+        val target = tracks.first { it.id == podcastStore.toTrack(channel, ep).id }
+        val ids = tracks.map { it.id }
+        if (ep.positionSec > 0) {
+            controller.playFrom(ids, target.id, ep.positionSec * 1000L)
+        } else {
+            controller.play(ids, target.id)
+        }
+    }
+
+    fun togglePodcastListened(channelId: String, videoId: String) {
+        podcastStore.toggleListened(channelId, videoId)
+    }
+
     // ---- Likes & Playlists -----------------------------------------------------------------------
 
     fun toggleLike(track: Track) {
+        if (YtStream.isOnline(track.id)) return
+        val nowLiked = !isLiked(track)
+        ytSync.liked(track, nowLiked)
         scope.launch(Dispatchers.IO) {
             songMemory.toggleLike(track) { ref -> _tracks.value.firstOrNull { it.ref == ref } }
             refreshMemoryFlows()
@@ -269,8 +727,6 @@ class DesktopAppState(
     }
 
     fun isLiked(track: Track): Boolean = track.ref in _likedRefs.value
-
-    fun lastPlayedAt(ref: String): Long = songMemory.lastPlayedAt(ref)
 
     fun createPlaylist(name: String, description: String = ""): Boolean {
         val ok = songLibrary.create(name, description)
@@ -307,9 +763,7 @@ class DesktopAppState(
             var count = 0
             for (t in list) {
                 val f = File(t.id)
-                if (songLibrary.addSong(playlistName, t.ref, t.title, if (f.isFile) f.length() else 0L)) {
-                    count++
-                }
+                if (songLibrary.addSong(playlistName, t.ref, t.title, if (f.isFile) f.length() else 0L)) count++
             }
             withContext(Dispatchers.Main) {
                 refreshPlaylistsOnly()
@@ -368,15 +822,11 @@ class DesktopAppState(
                 LibraryScanner.readSourceUrl(file)
             }
             destination.writeText(text, Charsets.UTF_8)
-            withContext(Dispatchers.Main) {
-                showBanner("Exported ${destination.name} ($count link(s))")
-            }
+            withContext(Dispatchers.Main) { showBanner("Exported ${destination.name} ($count link(s))") }
         }
     }
 
     // ---- Track Edits, MP3 Trim, Undo & File Ops --------------------------------------------------
-
-    fun readTrackEdit(track: Track): SongEdits.Edit? = songEdits.get(File(track.id))
 
     fun saveTrackEdit(track: Track, title: String, artist: String, album: String) {
         scope.launch(Dispatchers.IO) {
@@ -578,8 +1028,12 @@ class DesktopAppState(
             songEdits = SongEdits(File(newRoot, "song-edits.json"))
             playlistCovers = PlaylistCovers(File(newRoot, "playlist-covers"))
             trimUndo = TrimUndo(File(newRoot, ".undo"))
+            toolManager = ToolManager(newRoot)
+            downloadEngine = DownloadEngine(newRoot, appDataDir, toolManager) { scope.launch { rescanLibrary() } }
+            podcastStore = PodcastStore(File(appDataDir, "podcasts.json"), File(newRoot, "Podcasts"))
             CoverImageCache.configure(appDataDir, newRoot)
             CoverImageCache.clear()
+            refreshTools()
             startWatchingRoot(newRoot)
             rescanLibrary()
         }

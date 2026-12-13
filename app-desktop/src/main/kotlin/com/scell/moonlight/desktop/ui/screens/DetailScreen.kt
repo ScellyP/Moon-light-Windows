@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Checkbox
@@ -127,6 +128,7 @@ fun DetailScreen(
     onToggleLike: (Track) -> Unit,
     onAddNext: (Track) -> Unit,
     onLoopSong: (Track, List<String>) -> Unit,
+    onPlaySimilar: ((Track) -> Unit)? = null,
     onAddToPlaylist: (String, List<Track>) -> Unit,
     onCreateAndAddToPlaylist: (String, List<Track>) -> Unit,
     onRemoveFromPlaylist: ((String) -> Unit)? = null,
@@ -698,6 +700,13 @@ fun DetailScreen(
                                                 leadingIcon = { Icon(Icons.Default.Loop, null) },
                                                 onClick = { rowMenuOpen = false; onLoopSong(track, playableIds) },
                                             )
+                                            if (onPlaySimilar != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Play similar songs") },
+                                                    leadingIcon = { Icon(Icons.Default.Radio, null) },
+                                                    onClick = { rowMenuOpen = false; onPlaySimilar(track) },
+                                                )
+                                            }
                                             DropdownMenuItem(
                                                 text = { Text("Add to playlist...") },
                                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },

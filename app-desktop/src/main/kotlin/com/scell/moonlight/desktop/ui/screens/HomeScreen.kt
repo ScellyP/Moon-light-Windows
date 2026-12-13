@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,11 +56,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.state.DesktopRoute
 import com.scell.moonlight.desktop.state.rememberPlaylistCover
+import com.scell.moonlight.desktop.state.rememberRemoteCover
 import com.scell.moonlight.desktop.state.rememberTrackCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.library.SongSearch
 import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.Track
+import com.scell.moonlight.network.PodcastStore
+import com.scell.moonlight.network.YtMusicBrowse
 import java.util.Calendar
 
 /**
@@ -74,6 +78,10 @@ fun HomeScreen(
     playlists: List<Playlist>,
     likedRefs: List<String>,
     recentRefs: List<String>,
+    podcastChannels: List<PodcastStore.Channel> = emptyList(),
+    ytmHomeShelves: List<YtMusicBrowse.Shelf> = emptyList(),
+    onPlayPodcastEpisode: (PodcastStore.Channel, PodcastStore.Episode) -> Unit = { _, _ -> },
+    onPlayYtmTracks: (List<YtMusicBrowse.YtmTrack>, String) -> Unit = { _, _ -> },
     onNavigate: (DesktopRoute) -> Unit,
     onPlayIds: (List<String>, String) -> Unit,
     onRescan: () -> Unit,
@@ -265,6 +273,49 @@ fun HomeScreen(
                                 onPlay = { albumIds.firstOrNull()?.let { onPlayIds(albumIds, it) } },
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Followed Podcasts shelf
+        if (podcastChannels.isNotEmpty()) {
+            item("podcasts-shelf") {
+                ShelfSection(title = "Your podcasts") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(podcastChannels, key = { it.id }) { ch ->
+                            val latest = ch.episodes.firstOrNull()
+                            val icon = rememberRemoteCover(ch.icon)
+                            SpotifyShelfCard(
+                                title = ch.name,
+                                subtitle = latest?.title ?: "${ch.episodes.size} episodes",
+                                cover = icon,
+                                placeholderIcon = Icons.Default.Podcasts,
+                                canPlay = latest != null,
+                                onOpen = { onNavigate(DesktopRoute.Podcasts) },
+                                onPlay = { if (latest != null) onPlayPodcastEpisode(ch, latest) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // YouTube Music Home Shelves (when online/cookies loaded)
+        items(ytmHomeShelves, key = { "ytm-${it.title}" }) { shelf ->
+            ShelfSection(title = shelf.title) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(shelf.tracks, key = { "${shelf.title}-${it.videoId}" }) { yt ->
+                        val cover = rememberRemoteCover(yt.coverUrl)
+                        SpotifyShelfCard(
+                            title = yt.title,
+                            subtitle = yt.artist,
+                            cover = cover,
+                            placeholderIcon = Icons.Default.MusicNote,
+                            canPlay = true,
+                            onOpen = { onPlayYtmTracks(shelf.tracks, yt.videoId) },
+                            onPlay = { onPlayYtmTracks(shelf.tracks, yt.videoId) },
+                        )
                     }
                 }
             }

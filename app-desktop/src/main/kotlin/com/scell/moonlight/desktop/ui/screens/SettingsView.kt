@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -47,6 +48,7 @@ import com.scell.moonlight.model.AppSettings
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
+import javax.swing.filechooser.FileNameExtensionFilter
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -54,10 +56,13 @@ import kotlin.math.roundToInt
 fun SettingsView(
     settings: AppSettings,
     coverFitStatus: String = "",
+    hasYtmCookies: Boolean = false,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRescanLibrary: () -> Unit,
     onFitAllCovers: () -> Unit = {},
     onOpenDuplicates: () -> Unit = {},
+    onImportYtmCookies: (File) -> Unit = {},
+    onClearYtmCookies: () -> Unit = {},
     onOpenCredits: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
@@ -219,6 +224,50 @@ fun SettingsView(
                 checked = settings.podcastShown,
                 onCheckedChange = { on -> onUpdateSettings { it.copy(podcastShown = on) } },
             )
+            SettingSwitchRow(
+                title = "Keep full chapter source audio",
+                subtitle = "Retain original full audio after chapter splits so offsets can be re-trimmed",
+                checked = settings.keepChapterSource,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(keepChapterSource = on) } },
+            )
+        }
+
+        // YouTube Music & Cookies
+        SettingsCard("YouTube Music") {
+            Text(
+                text = if (hasYtmCookies) "Cookies imported (authenticated home shelves & history sync ready)" else "Signed out (public online search & streaming available)",
+                color = tint.muted,
+                fontSize = 12.sp,
+            )
+            SettingSwitchRow(
+                title = "Sync plays & likes to YouTube Music",
+                subtitle = "Reports played and liked tracks when cookies are imported",
+                checked = settings.syncYtm,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(syncYtm = on) } },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        SwingUtilities.invokeLater {
+                            val chooser = JFileChooser().apply {
+                                dialogTitle = "Select Netscape cookies.txt"
+                                fileFilter = FileNameExtensionFilter("Cookies (*.txt)", "txt")
+                            }
+                            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                chooser.selectedFile?.let(onImportYtmCookies)
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+                ) {
+                    Text("Import cookies.txt...", fontWeight = FontWeight.Bold)
+                }
+                if (hasYtmCookies) {
+                    OutlinedButton(onClick = onClearYtmCookies) {
+                        Text("Clear cookies")
+                    }
+                }
+            }
         }
 
         // About & Credits

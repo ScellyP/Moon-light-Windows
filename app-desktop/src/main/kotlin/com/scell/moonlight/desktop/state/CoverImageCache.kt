@@ -45,6 +45,40 @@ object CoverImageCache {
             size > MAX_ENTRIES
     }
 
+    private val remoteBitmapCache = object : LinkedHashMap<String, ImageBitmap?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun loadRemoteBitmap(url: String): ImageBitmap? {
+        if (url.isBlank()) return null
+        synchronized(remoteBitmapCache) {
+            if (remoteBitmapCache.containsKey(url)) return remoteBitmapCache[url]
+        }
+        val bmp = try {
+            val conn = (java.net.URI.create(url).toURL().openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            try {
+                if (conn.responseCode in 200..299) {
+                    decodeBitmap(conn.inputStream.readBytes())
+                } else {
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        synchronized(remoteBitmapCache) {
+            remoteBitmapCache[url] = bmp
+        }
+        return bmp
+    }
+
     @Synchronized
     fun loadBytes(trackPath: String): ByteArray? {
         if (byteCache.containsKey(trackPath)) return byteCache[trackPath]
@@ -122,6 +156,18 @@ fun rememberPlaylistCover(playlistKey: String?, fallbackTrackId: String?): Image
         value = withContext(Dispatchers.IO) {
             val custom = playlistKey?.let { CoverImageCache.loadPlaylistBitmap(it) }
             custom ?: fallbackTrackId?.takeUnless { it.startsWith("yt:") }?.let { CoverImageCache.loadBitmap(it) }
+        }
+    }
+    return bmp
+}
+
+@Composable
+fun rememberRemoteCover(url: String?): ImageBitmap? {
+    val bmp by produceState<ImageBitmap?>(null, url) {
+        value = if (url.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { CoverImageCache.loadRemoteBitmap(url) }
         }
     }
     return bmp
