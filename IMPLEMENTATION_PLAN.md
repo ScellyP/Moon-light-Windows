@@ -100,10 +100,10 @@ Adapt `ComposeSpotifyDesktop/src/main/kotlin/theme/colors.kt` to Spotify's layer
 ```
 
 #### Zone Details & `ComposeSpotifyDesktop` Mapping
-1. **Top Navigation & Search Bar (Custom Frameless Window Chrome)**:
-   - Back / Forward navigation history stack (supports mouse button 4/5 & `Alt+Left`/`Alt+Right`).
-   - Centered Spotify-style pill search input (`SpotifySearchBar` upgraded to a real `BasicTextField`): typing filters local library immediately; prefixing `@` queries YouTube Music (`WEB_REMIX` API).
-   - Right cluster: Live **Moon Phase badge** (click to trigger `"Scan the sky"` library rescan), **LAN Sync status pill** (Stage 2), **Settings gear**, and native Windows Minimize/Maximize/Close controls.
+1. **Top Navigation & Custom Frameless Window Title Bar**:
+   - **Undecorated Window (`undecorated = true`)** replacing the bright native Windows title bar so the entire top chrome blends seamlessly in `#000000` with the Spotify Dark frame.
+   - Left/Center draggable region (`WindowDraggableArea` + double-click to maximize/restore + optional dark border/resize grips) hosting the Moonlight icon, Back / Forward navigation history stack (supports mouse button 4/5 & `Alt+Left`/`Alt+Right`), and centered Spotify-style pill search input (`SpotifySearchBar` upgraded to a real `BasicTextField` that filters local library immediately or queries YouTube Music on `@`).
+   - Right cluster: Live **Moon Phase badge** (click to trigger `"Scan the sky"` library rescan), **LAN Sync status pill** (Stage 2), **Settings gear**, and custom Windows-styled **Minimize / Maximize-Restore / Close** caption buttons (`#2A2A2A` hover, `#E81123` close hover).
 2. **Left Sidebar (`240dp`–`320dp` resizable, `72dp` compact icon-only collapse mode)**:
    - Replaces `SpotifySideBar` (`250.dp` fixed in `main.kt`).
    - Primary navigation items (`Home`, `Search`, `Your Library`, `Podcasts`, `Downloads`—hideable via `downloadInDock`-equivalent setting).
@@ -262,7 +262,7 @@ Follow these phases sequentially. Each phase ends with a concrete verification m
 ### Phase 3: Spotify-Identical Desktop UI Shell & Theme (`app-desktop`)
 1. Build the **Theme Engine**: Spotify dark/light palettes (`#000000` / `#121212` / `#181818` / `#1DB954`), dynamic **Cover Tint** animation, custom **HSV Color Wheel** accent picker, and optional animated **Starfield & Comets** canvas (available in Settings).
 2. Build the **4-Zone Frameless Window Shell**:
-   - Custom Title Bar (Back/Forward history, centered Search Pill, Moon Phase + Scan badge, Settings button, window controls).
+   - **Custom Frameless Title Bar (`undecorated = true`)** integrated directly into the `#000000` Top Bar (`WindowDraggableArea`, double-click maximize/restore, resize edges, Back/Forward history, centered Search Pill, Moon Phase + Scan badge, Settings button, and custom Minimize / Maximize / Close caption buttons matching `#000000` / `#2A2A2A` / `#E81123` hover).
    - Resizable/collapsible **Left Sidebar** (Nav tabs + `"Constellations"` playlist list with covers & context menu).
    - **Main Content Area** with smooth `Crossfade` & navigation backstack.
    - Toggleable **Right Panel** (Now Playing / Up Next Queue / Activity) + **Fullscreen Starfield Now Playing** overlay.

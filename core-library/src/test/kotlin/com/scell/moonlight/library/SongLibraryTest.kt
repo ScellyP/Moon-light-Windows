@@ -1,0 +1,67 @@
+package com.scell.moonlight.library
+
+import com.scell.moonlight.model.PlaylistSource
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class SongLibraryTest {
+    @TempDir
+    lateinit var root: File
+
+    @Test
+    fun createsPlaylistsReordersExcludesAndSoftDeletes() {
+        val lib = SongLibrary(root)
+        lib.ensureSongsDir()
+        val songA = File(root, "Songs/Alpha.mp3").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val songB = File(root, "Songs/Beta.mp3").apply { writeBytes(byteArrayOf(4, 5, 6, 7)) }
+
+        assertTrue(lib.create("Night Drive", "Late night synth"))
+        assertFalse(lib.create("night drive")) // duplicate name ignored
+        assertTrue(lib.addSong("Night Drive", "Songs/Alpha.mp3", "Alpha", songA.length()))
+        assertTrue(lib.addSong("Night Drive", "Songs/Beta.mp3", "Beta", songB.length()))
+        assertTrue(lib.reorder("Night Drive", listOf("Songs/Beta.mp3", "Songs/Alpha.mp3")))
+
+        val pl = lib.readPlaylists().single()
+        assertEquals(PlaylistSource.USER, pl.source)
+        assertEquals(listOf("Songs/Beta.mp3", "Songs/Alpha.mp3"), pl.songs.map { it.ref })
+
+        assertTrue(lib.rename("Night Drive", "Midnight Drive"))
+        assertTrue(lib.deleteByName("Midnight Drive"))
+        assertTrue(lib.readPlaylists().isEmpty())
+        val deletedDir = File(root, "playlists/.deleted")
+        assertTrue(deletedDir.listFiles()?.any { it.name.endsWith(".json") } == true)
+    }
+
+    @Test
+    fun migratesFoldersAndRelinksMovedFilesBySize() {
+        val chill = File(root, "Audio/Chill").apply { mkdirs() }
+        val movedName = "Track.mp3"
+        val oldFile = File(chill, movedName).apply { writeBytes(ByteArray(123)) }
+        val stayInFolder = File(chill, "Stay.mp3").apply { writeBytes(ByteArray(50)) }
+
+        val lib = SongLibrary(root)
+        assertEquals(1, lib.migrateFolders(listOf(oldFile, stayInFolder)))
+        val folderPl = lib.readPlaylists().single()
+        assertEquals(PlaylistSource.FOLDER, folderPl.source)
+        assertEquals(listOf("Audio/Chill/Track.mp3", "Audio/Chill/Stay.mp3"), folderPl.songs.map { it.ref })
+
+        // Removing a song still inside the folder records an exclusion so folder scan won't re-add it.
+        assertTrue(lib.removeSong("Chill", "Audio/Chill/Stay.mp3"))
+        assertTrue("Audio/Chill/Stay.mp3" in lib.exclusions()["chill"].orEmpty())
+
+        // Simulate moving Track.mp3 from Audio/Chill/ to Songs/
+        val songsDir = File(root, "Songs").apply { mkdirs() }
+        val newFile = File(songsDir, movedName)
+        assertTrue(oldFile.renameTo(newFile))
+
+        assertEquals(1, lib.relinkAndBackfill(listOf(newFile, stayInFolder)))
+        val updated = lib.readPlaylists().single()
+        assertEquals("Songs/Track.mp3", updated.songs.single().ref)
+        assertEquals(123L, updated.songs.single().size)
+    }
+}

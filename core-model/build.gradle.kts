@@ -3,5 +3,6 @@ plugins {
 }
 
 dependencies {
+    api(libs.org.json)
     testImplementation(libs.kotlin.test)
 }

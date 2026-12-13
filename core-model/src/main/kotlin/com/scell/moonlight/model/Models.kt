@@ -35,8 +35,24 @@ data class PlaylistSong(
 enum class PlaylistSource {
     USER,
     FOLDER,
-    CURATED,
+    CURATED;
+
+    companion object {
+        fun fromWire(value: String): PlaylistSource = when (value) {
+            "folder" -> FOLDER
+            "curated" -> CURATED
+            else -> USER
+        }
+    }
 }
+
+data class PlaylistChapters(
+    val url: String = "",
+    val sig: String = "",
+    val sharedCover: Boolean = true,
+    val source: String? = null,
+    val offsets: Map<String, Pair<Long, Long>> = emptyMap(),
+)
 
 data class Playlist(
     val id: String,
@@ -45,8 +61,38 @@ data class Playlist(
     val artwork: String? = null,
     val privacy: String = "private",
     val source: PlaylistSource = PlaylistSource.USER,
+    val legacyFolder: String? = null,
+    val legacyCuratedId: String? = null,
     val createdAt: String = "",
     val updatedAt: String = "",
     val songs: List<PlaylistSong> = emptyList(),
     val excluded: List<String> = emptyList(),
+    val chapters: PlaylistChapters? = null,
+)
+
+/**
+ * Desktop settings mirroring Android AppSettings.kt with Spotify Dark defaults
+ * (Starfield & Cover Tint remain opt-in in Settings).
+ */
+data class AppSettings(
+    val libraryRoot: String = "",
+    val userName: String = "",
+    val lightMode: Boolean = false,
+    val coverTint: Boolean = false,
+    val accentColor: Int = 0, // 0 = Spotify Green (#1DB954) or dynamic cover tint
+    val starPattern: String = "off",
+    val animatedSky: Boolean = false,
+    val randomComets: Boolean = false,
+    val crossfadeSeconds: Int = 0,
+    val gainMode: String = "off", // off | track | album
+    val loudLevel: String = "normal", // quiet (-19) | normal (-14) | loud (-11)
+    val preventClipping: Boolean = true,
+    val autoAnalyse: Boolean = true,
+    val writeLoudnessTags: Boolean = false,
+    val pauseAtZeroVolume: Boolean = false,
+    val keepChapterSource: Boolean = true,
+    val shareMode: String = "file", // file | link | text
+    val downloadInDock: Boolean = true,
+    val podcastShown: Boolean = true,
+    val syncYtm: Boolean = false,
 )
