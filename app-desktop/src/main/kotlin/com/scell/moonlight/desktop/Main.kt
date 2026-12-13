@@ -74,10 +74,15 @@ import com.scell.moonlight.desktop.ui.components.FullscreenNowPlaying
 import com.scell.moonlight.desktop.ui.components.LeftSidebar
 import com.scell.moonlight.desktop.ui.components.RightPanel
 import com.scell.moonlight.desktop.ui.components.Starfield
+import com.scell.moonlight.desktop.ui.screens.DetailScreen
+import com.scell.moonlight.desktop.ui.screens.DuplicateReviewScreen
+import com.scell.moonlight.desktop.ui.screens.HomeScreen
+import com.scell.moonlight.desktop.ui.screens.LibraryScreen
+import com.scell.moonlight.desktop.ui.screens.SearchScreen
 import com.scell.moonlight.desktop.ui.screens.SettingsView
-import com.scell.moonlight.desktop.ui.screens.TrackListView
 import com.scell.moonlight.library.SongSearch
 import com.scell.moonlight.model.MoonlightInfo
+import com.scell.moonlight.model.Track
 import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Cursor
 
@@ -164,6 +169,12 @@ fun WindowScope.MoonlightDesktopApp(
     val canGoBack by appState.canGoBack.collectAsState()
     val canGoForward by appState.canGoForward.collectAsState()
     val searchQuery by appState.searchQuery.collectAsState()
+    val recentSearches by appState.recentSearches.collectAsState()
+    val duplicates by appState.duplicates.collectAsState()
+    val duplicateBusy by appState.duplicateBusy.collectAsState()
+    val duplicateStatus by appState.duplicateStatus.collectAsState()
+    val coverFitStatus by appState.coverFitStatus.collectAsState()
+    val bannerMessage by appState.bannerMessage.collectAsState()
     val showRightPanel by appState.showRightPanel.collectAsState()
     val rightPanelTab by appState.rightPanelTab.collectAsState()
     val fullscreen by appState.fullscreenNowPlaying.collectAsState()
@@ -309,63 +320,69 @@ fun WindowScope.MoonlightDesktopApp(
 
                     Crossfade(targetState = route) { current ->
                         when (current) {
-                            DesktopRoute.Home -> Phase3HomeOverview(
+                            DesktopRoute.Home -> HomeScreen(
                                 userName = settings.userName,
                                 moonPhaseName = moonPhase.name,
-                                songCount = tracks.size,
-                                playlistCount = playlists.size,
-                                onOpenAllSongs = { appState.navigate(DesktopRoute.AllSongs) },
-                                onOpenLiked = { appState.navigate(DesktopRoute.LikedSongs) },
-                                onOpenSettings = { appState.navigate(DesktopRoute.Settings) },
-                                onOpenCredits = { showCredits = true },
-                            )
-                            DesktopRoute.Search -> {
-                                val index = remember(tracks) { SongSearch.index(tracks) }
-                                val plRows = remember(playlists) {
-                                    playlists.map { SongSearch.PlaylistRow(it.id, it.name, it.songs.size, null) }
-                                }
-                                val res = remember(searchQuery, index, plRows) {
-                                    SongSearch.search(searchQuery, index, plRows)
-                                }
-                                TrackListView(
-                                    title = if (searchQuery.isBlank()) "Search" else "Results for \"$searchQuery\"",
-                                    subtitle = if (searchQuery.isBlank()) {
-                                        "Type in the top search bar to search local tracks"
-                                    } else {
-                                        "${res.songs.size} matching songs"
-                                    },
-                                    tracks = if (searchQuery.isBlank()) tracks.take(50) else res.songs.map { it.track },
-                                    currentTrackId = playback.currentTrack?.id,
-                                    isLiked = appState::isLiked,
-                                    onPlayTrack = appState.controller::play,
-                                    onShufflePlay = appState.controller::startShuffle,
-                                    onToggleLike = appState::toggleLike,
-                                )
-                            }
-                            DesktopRoute.AllSongs -> TrackListView(
-                                title = "All Songs",
-                                subtitle = "${tracks.size} stars in your library",
                                 tracks = tracks,
+                                playlists = playlists,
+                                likedRefs = likedRefs,
+                                recentRefs = recentRefs,
+                                onNavigate = appState::navigate,
+                                onPlayIds = appState.controller::play,
+                                onRescan = appState::rescanLibrary,
+                            )
+                            DesktopRoute.Search -> SearchScreen(
+                                query = searchQuery,
+                                tracks = tracks,
+                                playlists = playlists,
+                                recentSearches = recentSearches,
+                                onSelectRecent = appState::setSearchQuery,
+                                onCommitSearch = appState::commitSearchQuery,
+                                onNavigate = appState::navigate,
+                                onPlayIds = appState.controller::play,
+                            )
+                            DesktopRoute.Library -> LibraryScreen(
+                                tracks = tracks,
+                                playlists = playlists,
+                                onNavigate = appState::navigate,
+                                onPlayIds = appState.controller::play,
+                                onOpenDuplicates = {
+                                    appState.scanDuplicates()
+                                    appState.navigate(DesktopRoute.Duplicates)
+                                },
+                            )
+                            DesktopRoute.Duplicates -> DuplicateReviewScreen(
+                                duplicates = duplicates,
+                                busy = duplicateBusy,
+                                status = duplicateStatus,
+                                onScan = appState::scanDuplicates,
+                                onMerge = appState::mergeCurrentDuplicate,
+                                onKeepBoth = appState::keepBothCurrentDuplicate,
+                            )
+                            DesktopRoute.AllSongs -> DetailScreenForCollection(
+                                badge = "Library",
+                                title = "All Songs",
+                                description = "${tracks.size} stars in your sky",
+                                coverKey = "@all",
+                                list = tracks,
+                                appState = appState,
+                                playlists = playlists,
                                 currentTrackId = playback.currentTrack?.id,
-                                isLiked = appState::isLiked,
-                                onPlayTrack = appState.controller::play,
-                                onShufflePlay = appState.controller::startShuffle,
-                                onToggleLike = appState::toggleLike,
                             )
                             DesktopRoute.LikedSongs -> {
                                 val likedTracks = remember(tracks, likedRefs) {
                                     val byRef = tracks.associateBy { it.ref }
                                     likedRefs.mapNotNull { byRef[it] }
                                 }
-                                TrackListView(
+                                DetailScreenForCollection(
+                                    badge = "Collection",
                                     title = "Liked Songs",
-                                    subtitle = "${likedTracks.size} favourites",
-                                    tracks = likedTracks,
+                                    description = "${likedTracks.size} favourites",
+                                    coverKey = "@liked",
+                                    list = likedTracks,
+                                    appState = appState,
+                                    playlists = playlists,
                                     currentTrackId = playback.currentTrack?.id,
-                                    isLiked = appState::isLiked,
-                                    onPlayTrack = appState.controller::play,
-                                    onShufflePlay = appState.controller::startShuffle,
-                                    onToggleLike = appState::toggleLike,
                                 )
                             }
                             DesktopRoute.RecentSongs -> {
@@ -373,15 +390,15 @@ fun WindowScope.MoonlightDesktopApp(
                                     val byRef = tracks.associateBy { it.ref }
                                     recentRefs.mapNotNull { byRef[it] }
                                 }
-                                TrackListView(
+                                DetailScreenForCollection(
+                                    badge = "History",
                                     title = "Recently Played",
-                                    subtitle = "${recentTracks.size} recent tracks",
-                                    tracks = recentTracks,
+                                    description = "${recentTracks.size} recent tracks",
+                                    coverKey = "@recent",
+                                    list = recentTracks,
+                                    appState = appState,
+                                    playlists = playlists,
                                     currentTrackId = playback.currentTrack?.id,
-                                    isLiked = appState::isLiked,
-                                    onPlayTrack = appState.controller::play,
-                                    onShufflePlay = appState.controller::startShuffle,
-                                    onToggleLike = appState::toggleLike,
                                 )
                             }
                             is DesktopRoute.PlaylistDetail -> {
@@ -390,27 +407,91 @@ fun WindowScope.MoonlightDesktopApp(
                                     val byRef = tracks.associateBy { it.ref }
                                     pl?.songs?.mapNotNull { byRef[it.ref] }.orEmpty()
                                 }
-                                TrackListView(
+                                DetailScreen(
+                                    badge = "Constellation",
                                     title = pl?.name ?: "Playlist",
-                                    subtitle = pl?.description?.ifBlank { "${plTracks.size} songs" } ?: "${plTracks.size} songs",
-                                    tracks = plTracks,
+                                    description = pl?.description ?: "",
+                                    playlist = pl,
+                                    playlistCoverKey = pl?.id,
+                                    availableTracks = plTracks,
+                                    allPlaylists = playlists,
                                     currentTrackId = playback.currentTrack?.id,
                                     isLiked = appState::isLiked,
-                                    onPlayTrack = appState.controller::play,
-                                    onShufflePlay = appState.controller::startShuffle,
+                                    hasTrimUndo = appState::hasTrimUndo,
+                                    onPlayIds = appState.controller::play,
+                                    onShuffleIds = appState.controller::startShuffle,
                                     onToggleLike = appState::toggleLike,
+                                    onAddNext = { t -> appState.controller.addNext(t.id) },
+                                    onLoopSong = { t, ctx -> appState.controller.loopSong(t.id, ctx) },
+                                    onAddToPlaylist = appState::addSongsToPlaylist,
+                                    onCreateAndAddToPlaylist = { name, list ->
+                                        if (appState.createPlaylist(name)) appState.addSongsToPlaylist(name, list)
+                                    },
+                                    onRemoveFromPlaylist = pl?.let { p -> { ref -> appState.removeSongFromPlaylist(p.name, ref) } },
+                                    onReorderPlaylist = pl?.let { p -> { refs -> appState.reorderPlaylist(p.name, refs) } },
+                                    onRenamePlaylist = pl?.let { p -> { newName -> appState.renamePlaylist(p.name, newName) } },
+                                    onSetPlaylistDescription = pl?.let { p -> { desc -> appState.setPlaylistDescription(p.name, desc) } },
+                                    onSetPlaylistCover = pl?.let { p -> { bytes, x, y, sz -> appState.setPlaylistCover(p.id, bytes, x, y, sz) } },
+                                    onClearPlaylistCover = pl?.let { p -> { appState.clearPlaylistCover(p.id) } },
+                                    onExportMoonlight = pl?.let { p -> { file -> appState.exportMoonlightFile(p.name, p.description, plTracks, file) } },
+                                    onDeletePlaylist = pl?.let { p -> { appState.deletePlaylist(p.name) } },
+                                    onSaveTrackEdit = appState::saveTrackEdit,
+                                    onResetTrackEdit = appState::resetTrackEdit,
+                                    onTrimMp3 = appState::trimMp3,
+                                    onUndoTrim = appState::undoMp3Trim,
+                                    onRevealInExplorer = appState::revealInExplorer,
+                                    onMoveToTrash = appState::moveTrackToTrash,
                                 )
                             }
-                            DesktopRoute.Library -> TrackListView(
-                                title = "Your Library",
-                                subtitle = "${playlists.size} constellations · ${tracks.size} songs",
-                                tracks = tracks,
-                                currentTrackId = playback.currentTrack?.id,
-                                isLiked = appState::isLiked,
-                                onPlayTrack = appState.controller::play,
-                                onShufflePlay = appState.controller::startShuffle,
-                                onToggleLike = appState::toggleLike,
-                            )
+                            is DesktopRoute.ArtistDetail -> {
+                                val artistTracks = remember(current.artistName, tracks) {
+                                    val key = SongSearch.normalize(current.artistName)
+                                    tracks.filter { t ->
+                                        (t.artists.ifEmpty { listOf(t.artist) } + t.albumArtist)
+                                            .any { SongSearch.normalize(it) == key }
+                                    }
+                                }
+                                DetailScreenForCollection(
+                                    badge = "Artist",
+                                    title = current.artistName,
+                                    description = "${artistTracks.size} songs in your library",
+                                    coverKey = null,
+                                    list = artistTracks,
+                                    appState = appState,
+                                    playlists = playlists,
+                                    currentTrackId = playback.currentTrack?.id,
+                                )
+                            }
+                            is DesktopRoute.AlbumDetail -> {
+                                val albumTracks = remember(current.albumName, tracks) {
+                                    SongSearch.index(tracks).tracksOf("album", current.albumName)
+                                }
+                                DetailScreenForCollection(
+                                    badge = "Album",
+                                    title = current.albumName,
+                                    description = "${albumTracks.size} songs",
+                                    coverKey = null,
+                                    list = albumTracks,
+                                    appState = appState,
+                                    playlists = playlists,
+                                    currentTrackId = playback.currentTrack?.id,
+                                )
+                            }
+                            is DesktopRoute.GenreDetail -> {
+                                val genreTracks = remember(current.genreName, tracks) {
+                                    SongSearch.index(tracks).tracksOf("genre", current.genreName)
+                                }
+                                DetailScreenForCollection(
+                                    badge = "Genre",
+                                    title = current.genreName,
+                                    description = "${genreTracks.size} songs",
+                                    coverKey = null,
+                                    list = genreTracks,
+                                    appState = appState,
+                                    playlists = playlists,
+                                    currentTrackId = playback.currentTrack?.id,
+                                )
+                            }
                             DesktopRoute.Podcasts -> PhasePlaceholderView(
                                 title = "Podcasts",
                                 description = "Followed YouTube channels, 30-min background feed polling, per-channel speeds, and resume tracking arrive in Phase 5.",
@@ -421,10 +502,35 @@ fun WindowScope.MoonlightDesktopApp(
                             )
                             DesktopRoute.Settings -> SettingsView(
                                 settings = settings,
+                                coverFitStatus = coverFitStatus,
                                 onUpdateSettings = appState::updateSettings,
                                 onRescanLibrary = appState::rescanLibrary,
+                                onFitAllCovers = appState::fitAllCovers,
+                                onOpenDuplicates = {
+                                    appState.scanDuplicates()
+                                    appState.navigate(DesktopRoute.Duplicates)
+                                },
                                 onOpenCredits = { showCredits = true },
                             )
+                        }
+                    }
+
+                    bannerMessage?.let { msg ->
+                        Surface(
+                            color = tint.cardBg,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(msg, color = tint.text, fontSize = 13.sp)
+                                TextButton(onClick = { appState.showBanner(null) }) {
+                                    Text("Dismiss", color = tint.accent, fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -520,67 +626,45 @@ fun WindowScope.MoonlightDesktopApp(
 }
 
 @Composable
-private fun Phase3HomeOverview(
-    userName: String,
-    moonPhaseName: String,
-    songCount: Int,
-    playlistCount: Int,
-    onOpenAllSongs: () -> Unit,
-    onOpenLiked: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenCredits: () -> Unit,
+private fun DetailScreenForCollection(
+    badge: String,
+    title: String,
+    description: String,
+    coverKey: String?,
+    list: List<Track>,
+    appState: DesktopAppState,
+    playlists: List<com.scell.moonlight.model.Playlist>,
+    currentTrackId: String?,
 ) {
-    val tint = LocalDesktopTint.current
-    Column(
-        modifier = Modifier.fillMaxSize().padding(28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        val greeting = if (userName.isBlank()) "Welcome to Moonlight" else "Welcome back, $userName"
-        Text(greeting, color = tint.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(
-            text = "$moonPhaseName · $playlistCount Constellations · $songCount Stars",
-            color = tint.muted,
-            fontSize = 14.sp,
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
-                onClick = onOpenAllSongs,
-                colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
-            ) {
-                Text("Browse All Songs", fontWeight = FontWeight.Bold)
-            }
-            Button(
-                onClick = onOpenLiked,
-                colors = ButtonDefaults.buttonColors(containerColor = tint.cardBg, contentColor = tint.text),
-            ) {
-                Text("Liked Songs")
-            }
-            Button(
-                onClick = onOpenSettings,
-                colors = ButtonDefaults.buttonColors(containerColor = tint.cardBg, contentColor = tint.text),
-            ) {
-                Text("Theme & Starfield")
-            }
-            TextButton(onClick = onOpenCredits) {
-                Text("Credits", color = tint.accent)
-            }
-        }
-
-        Surface(color = tint.cardBg, shape = RoundedCornerShape(10.dp)) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Phase 3 Shell Active", color = tint.accent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(
-                    text = "• Custom frameless #000000 title bar & Spotify Dark shell\n" +
-                        "• Live vlcj playback, crossfade, A-B loop, sleep timer, & Up Next queue\n" +
-                        "• Keyboard shortcuts: Space (play/pause), Ctrl+F (search), Ctrl+Left/Right (prev/next), Ctrl+Up/Down (vol), S (shuffle), R (repeat), L (like), M (mute), Q (queue), F11 (fullscreen)",
-                    color = tint.muted,
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                )
-            }
-        }
-    }
+    DetailScreen(
+        badge = badge,
+        title = title,
+        description = description,
+        playlist = null,
+        playlistCoverKey = coverKey,
+        availableTracks = list,
+        allPlaylists = playlists,
+        currentTrackId = currentTrackId,
+        isLiked = appState::isLiked,
+        hasTrimUndo = appState::hasTrimUndo,
+        onPlayIds = appState.controller::play,
+        onShuffleIds = appState.controller::startShuffle,
+        onToggleLike = appState::toggleLike,
+        onAddNext = { t -> appState.controller.addNext(t.id) },
+        onLoopSong = { t, ctx -> appState.controller.loopSong(t.id, ctx) },
+        onAddToPlaylist = appState::addSongsToPlaylist,
+        onCreateAndAddToPlaylist = { name, chosen ->
+            if (appState.createPlaylist(name)) appState.addSongsToPlaylist(name, chosen)
+        },
+        onSetPlaylistCover = coverKey?.let { key -> { bytes, x, y, sz -> appState.setPlaylistCover(key, bytes, x, y, sz) } },
+        onClearPlaylistCover = coverKey?.let { key -> { appState.clearPlaylistCover(key) } },
+        onSaveTrackEdit = appState::saveTrackEdit,
+        onResetTrackEdit = appState::resetTrackEdit,
+        onTrimMp3 = appState::trimMp3,
+        onUndoTrim = appState::undoMp3Trim,
+        onRevealInExplorer = appState::revealInExplorer,
+        onMoveToTrash = appState::moveTrackToTrash,
+    )
 }
 
 @Composable

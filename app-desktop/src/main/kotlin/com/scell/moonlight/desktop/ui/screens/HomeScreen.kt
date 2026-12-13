@@ -1,0 +1,432 @@
+package com.scell.moonlight.desktop.ui.screens
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.scell.moonlight.desktop.state.DesktopRoute
+import com.scell.moonlight.desktop.state.rememberPlaylistCover
+import com.scell.moonlight.desktop.state.rememberTrackCover
+import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.library.SongSearch
+import com.scell.moonlight.model.Playlist
+import com.scell.moonlight.model.Track
+import java.util.Calendar
+
+/**
+ * Spotify Desktop Home screen featuring time-of-day greeting, 6-tile quick-access grid,
+ * and horizontal hover-play shelves (inspired by Gurupreet's ComposeSpotifyDesktop).
+ */
+@Composable
+fun HomeScreen(
+    userName: String,
+    moonPhaseName: String,
+    tracks: List<Track>,
+    playlists: List<Playlist>,
+    likedRefs: List<String>,
+    recentRefs: List<String>,
+    onNavigate: (DesktopRoute) -> Unit,
+    onPlayIds: (List<String>, String) -> Unit,
+    onRescan: () -> Unit,
+) {
+    val tint = LocalDesktopTint.current
+    val tracksByRef = remember(tracks) { tracks.associateBy { it.ref } }
+    val searchIndex = remember(tracks) { SongSearch.index(tracks) }
+
+    val greeting = remember(userName) {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val base = when {
+            hour < 12 -> "Good morning"
+            hour < 18 -> "Good afternoon"
+            else -> "Good evening"
+        }
+        if (userName.isBlank()) base else "$base, $userName"
+    }
+
+    val allIds = remember(tracks) { tracks.map { it.id } }
+    val likedIds = remember(likedRefs, tracksByRef) { likedRefs.mapNotNull { tracksByRef[it]?.id } }
+    val recentIds = remember(recentRefs, tracksByRef) { recentRefs.mapNotNull { tracksByRef[it]?.id } }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(24.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        item("header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(greeting, color = tint.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "$moonPhaseName · ${playlists.size} Constellations · ${tracks.size} Stars",
+                        color = tint.muted,
+                        fontSize = 13.sp,
+                    )
+                }
+                Surface(
+                    color = tint.cardBg,
+                    shape = CircleShape,
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = onRescan),
+                ) {
+                    Text(
+                        text = "Scan the sky",
+                        color = tint.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+
+        // 6-tile Quick-Access Grid (2 rows x 3 columns)
+        item("quick-grid") {
+            data class QuickTile(
+                val title: String,
+                val icon: ImageVector,
+                val coverKey: String?,
+                val fallbackTrackId: String?,
+                val playIds: List<String>,
+                val route: DesktopRoute,
+            )
+
+            val tiles = buildList {
+                add(QuickTile("Liked Songs", Icons.Default.Favorite, "@liked", likedIds.firstOrNull(), likedIds, DesktopRoute.LikedSongs))
+                add(QuickTile("All Songs", Icons.Default.MusicNote, "@all", allIds.firstOrNull(), allIds, DesktopRoute.AllSongs))
+                add(QuickTile("Recently Played", Icons.Default.History, "@recent", recentIds.firstOrNull(), recentIds, DesktopRoute.RecentSongs))
+                playlists.take(3).forEach { pl ->
+                    val plIds = pl.songs.mapNotNull { tracksByRef[it.ref]?.id }
+                    add(QuickTile(pl.name, Icons.AutoMirrored.Filled.QueueMusic, pl.id, plIds.firstOrNull(), plIds, DesktopRoute.PlaylistDetail(pl.id)))
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                tiles.chunked(3).forEach { rowTiles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        rowTiles.forEach { tile ->
+                            QuickAccessTile(
+                                title = tile.title,
+                                icon = tile.icon,
+                                coverKey = tile.coverKey,
+                                fallbackTrackId = tile.fallbackTrackId,
+                                canPlay = tile.playIds.isNotEmpty(),
+                                onOpen = { onNavigate(tile.route) },
+                                onPlay = {
+                                    tile.playIds.firstOrNull()?.let { first -> onPlayIds(tile.playIds, first) }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(3 - rowTiles.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Constellations shelf (Playlists)
+        if (playlists.isNotEmpty()) {
+            item("constellations-shelf") {
+                ShelfSection(title = "Constellations") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(playlists, key = { it.id }) { pl ->
+                            val plIds = remember(pl, tracksByRef) { pl.songs.mapNotNull { tracksByRef[it.ref]?.id } }
+                            val cover = rememberPlaylistCover(pl.id, plIds.firstOrNull())
+                            SpotifyShelfCard(
+                                title = pl.name,
+                                subtitle = pl.description.ifBlank { "${pl.songs.size} songs" },
+                                cover = cover,
+                                placeholderIcon = Icons.AutoMirrored.Filled.QueueMusic,
+                                canPlay = plIds.isNotEmpty(),
+                                onOpen = { onNavigate(DesktopRoute.PlaylistDetail(pl.id)) },
+                                onPlay = { plIds.firstOrNull()?.let { first -> onPlayIds(plIds, first) } },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Made for you shelf
+        item("made-for-you") {
+            ShelfSection(title = "Made for you") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    item("mfy-all") {
+                        SpotifyShelfCard(
+                            title = "All Songs",
+                            subtitle = "${tracks.size} stars in your sky",
+                            cover = rememberPlaylistCover("@all", allIds.firstOrNull()),
+                            placeholderIcon = Icons.Default.MusicNote,
+                            canPlay = allIds.isNotEmpty(),
+                            onOpen = { onNavigate(DesktopRoute.AllSongs) },
+                            onPlay = { allIds.firstOrNull()?.let { onPlayIds(allIds, it) } },
+                        )
+                    }
+                    item("mfy-liked") {
+                        SpotifyShelfCard(
+                            title = "Liked Songs",
+                            subtitle = "${likedIds.size} favourites",
+                            cover = rememberPlaylistCover("@liked", likedIds.firstOrNull()),
+                            placeholderIcon = Icons.Default.Favorite,
+                            canPlay = likedIds.isNotEmpty(),
+                            onOpen = { onNavigate(DesktopRoute.LikedSongs) },
+                            onPlay = { likedIds.firstOrNull()?.let { onPlayIds(likedIds, it) } },
+                        )
+                    }
+                    item("mfy-recent") {
+                        SpotifyShelfCard(
+                            title = "Recently Played",
+                            subtitle = "${recentIds.size} recent tracks",
+                            cover = rememberPlaylistCover("@recent", recentIds.firstOrNull()),
+                            placeholderIcon = Icons.Default.History,
+                            canPlay = recentIds.isNotEmpty(),
+                            onOpen = { onNavigate(DesktopRoute.RecentSongs) },
+                            onPlay = { recentIds.firstOrNull()?.let { onPlayIds(recentIds, it) } },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Albums from library shelf
+        if (searchIndex.albums.isNotEmpty()) {
+            item("albums-shelf") {
+                ShelfSection(title = "Albums in your library") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(searchIndex.albums.take(15), key = { it.name }) { album ->
+                            val albumTracks = remember(album.name, searchIndex) {
+                                searchIndex.tracksOf("album", album.name)
+                            }
+                            val albumIds = remember(albumTracks) { albumTracks.map { it.id } }
+                            val cover = rememberTrackCover(album.first.id)
+                            SpotifyShelfCard(
+                                title = album.name,
+                                subtitle = album.artist.ifBlank { "${album.count} songs" },
+                                cover = cover,
+                                placeholderIcon = Icons.Default.Album,
+                                canPlay = albumIds.isNotEmpty(),
+                                onOpen = { onNavigate(DesktopRoute.AlbumDetail(album.name)) },
+                                onPlay = { albumIds.firstOrNull()?.let { onPlayIds(albumIds, it) } },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfSection(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    val tint = LocalDesktopTint.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, color = tint.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+private fun QuickAccessTile(
+    title: String,
+    icon: ImageVector,
+    coverKey: String?,
+    fallbackTrackId: String?,
+    canPlay: Boolean,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint = LocalDesktopTint.current
+    val cover = rememberPlaylistCover(coverKey, fallbackTrackId)
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardHovered by cardInteraction.collectIsHoveredAsState()
+    val btnInteraction = remember { MutableInteractionSource() }
+    val btnHovered by btnInteraction.collectIsHoveredAsState()
+    val playAlpha by animateFloatAsState(if (cardHovered && canPlay) 1f else 0f, tween(220))
+    val playScale by animateFloatAsState(if (btnHovered) 1.1f else 1f, tween(150))
+
+    Row(
+        modifier = modifier
+            .height(58.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (cardHovered) tint.hoverBg else tint.cardBg)
+            .hoverable(cardInteraction)
+            .clickable(onClick = onOpen),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(58.dp).background(tint.hoverBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (cover != null) {
+                Image(bitmap = cover, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Icon(icon, contentDescription = null, tint = tint.accent, modifier = Modifier.size(22.dp))
+            }
+        }
+        Text(
+            text = title,
+            color = tint.text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+        )
+        if (canPlay) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(34.dp)
+                    .alpha(playAlpha)
+                    .graphicsLayer(scaleX = playScale, scaleY = playScale)
+                    .clip(CircleShape)
+                    .background(tint.accent)
+                    .hoverable(btnInteraction)
+                    .clickable(onClick = onPlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = "Play $title", tint = tint.accentInk, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun SpotifyShelfCard(
+    title: String,
+    subtitle: String,
+    cover: ImageBitmap?,
+    placeholderIcon: ImageVector,
+    canPlay: Boolean,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    val tint = LocalDesktopTint.current
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardHovered by cardInteraction.collectIsHoveredAsState()
+    val btnInteraction = remember { MutableInteractionSource() }
+    val btnHovered by btnInteraction.collectIsHoveredAsState()
+
+    val playAlpha by animateFloatAsState(if (cardHovered && canPlay) 1f else 0f, tween(250))
+    val playScale by animateFloatAsState(if (btnHovered) 1.12f else 1f, tween(150))
+
+    Column(
+        modifier = Modifier
+            .width(184.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (cardHovered) tint.hoverBg else tint.cardBg)
+            .hoverable(cardInteraction)
+            .clickable(onClick = onOpen)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(6.dp))
+                .background(tint.frameBg.copy(alpha = 0.35f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (cover != null) {
+                Image(bitmap = cover, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Icon(placeholderIcon, contentDescription = null, tint = tint.muted, modifier = Modifier.size(48.dp))
+            }
+            if (canPlay) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(42.dp)
+                        .alpha(playAlpha)
+                        .graphicsLayer(scaleX = playScale, scaleY = playScale)
+                        .clip(CircleShape)
+                        .background(tint.accent)
+                        .hoverable(btnInteraction)
+                        .clickable(onClick = onPlay),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Play $title", tint = tint.accentInk, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = title,
+                color = tint.text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = tint.muted,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

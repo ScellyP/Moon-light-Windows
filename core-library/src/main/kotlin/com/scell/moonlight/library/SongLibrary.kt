@@ -298,6 +298,28 @@ class SongLibrary(
     }
 
     @Synchronized
+    fun chapterRangeOf(ref: String): Triple<String, Long, Long>? {
+        for (m in readAll()) {
+            if (m.optString("source") == "curated") continue
+            val a = m.optJSONObject("chapters")?.optJSONObject("offsets")?.optJSONArray(ref) ?: continue
+            if (a.length() == 2) return Triple(m.optString("name"), a.optLong(0), a.optLong(1))
+        }
+        return null
+    }
+
+    @Synchronized
+    fun setChapterRange(ref: String, startMs: Long, endMs: Long): Boolean {
+        var ok = false
+        for (m in readAll()) {
+            val off = m.optJSONObject("chapters")?.optJSONObject("offsets") ?: continue
+            if (!off.has(ref)) continue
+            off.put(ref, JSONArray().put(startMs).put(endMs))
+            if (save(m, overwrite = true)) ok = true
+        }
+        return ok
+    }
+
+    @Synchronized
     fun setArtwork(name: String, artworkRef: String?): Boolean {
         val m = findByName(name) ?: return false
         if (artworkRef != null && !isSafeRef(artworkRef)) return false

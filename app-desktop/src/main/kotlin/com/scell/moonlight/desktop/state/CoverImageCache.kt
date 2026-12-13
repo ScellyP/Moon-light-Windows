@@ -6,16 +6,29 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.scell.moonlight.library.LibraryScanner
+import com.scell.moonlight.library.PlaylistCovers
+import com.scell.moonlight.library.ThumbnailFit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image
 import java.io.File
 
 /**
- * In-memory LRU cache for decoded album/track cover bitmaps (capped at 200 entries).
+ * In-memory LRU cache for decoded track covers (checking ThumbnailFit cache) and playlist covers.
  */
 object CoverImageCache {
     private const val MAX_ENTRIES = 200
+
+    @Volatile
+    private var thumbnailFit: ThumbnailFit? = null
+
+    @Volatile
+    private var playlistCovers: PlaylistCovers? = null
+
+    fun configure(cacheDir: File, libraryRoot: File) {
+        thumbnailFit = ThumbnailFit(cacheDir)
+        playlistCovers = PlaylistCovers(File(libraryRoot, "playlist-covers"))
+    }
 
     private val byteCache = object : LinkedHashMap<String, ByteArray?>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray?>): Boolean =
@@ -27,11 +40,20 @@ object CoverImageCache {
             size > MAX_ENTRIES
     }
 
+    private val playlistBitmapCache = object : LinkedHashMap<String, ImageBitmap?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>): Boolean =
+            size > MAX_ENTRIES
+    }
+
     @Synchronized
     fun loadBytes(trackPath: String): ByteArray? {
         if (byteCache.containsKey(trackPath)) return byteCache[trackPath]
         val file = File(trackPath)
-        val bytes = if (file.isFile) LibraryScanner.readCoverBytes(file) else null
+        val bytes = if (file.isFile) {
+            thumbnailFit?.cached(file) ?: LibraryScanner.readCoverBytes(file)
+        } else {
+            null
+        }
         byteCache[trackPath] = bytes
         return bytes
     }
@@ -40,23 +62,45 @@ object CoverImageCache {
     fun loadBitmap(trackPath: String): ImageBitmap? {
         if (bitmapCache.containsKey(trackPath)) return bitmapCache[trackPath]
         val bytes = loadBytes(trackPath)
-        val bmp = if (bytes != null) {
-            try {
-                Image.makeFromEncoded(bytes).toComposeImageBitmap()
-            } catch (_: Throwable) {
-                null
-            }
-        } else {
-            null
-        }
+        val bmp = decodeBitmap(bytes)
         bitmapCache[trackPath] = bmp
         return bmp
+    }
+
+    @Synchronized
+    fun loadPlaylistBitmap(key: String): ImageBitmap? {
+        if (playlistBitmapCache.containsKey(key)) return playlistBitmapCache[key]
+        val bytes = playlistCovers?.get(key)
+        val bmp = decodeBitmap(bytes)
+        playlistBitmapCache[key] = bmp
+        return bmp
+    }
+
+    fun decodeBitmap(bytes: ByteArray?): ImageBitmap? {
+        if (bytes == null || bytes.isEmpty()) return null
+        return try {
+            Image.makeFromEncoded(bytes).toComposeImageBitmap()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun invalidateTrack(trackPath: String) {
+        byteCache.remove(trackPath)
+        bitmapCache.remove(trackPath)
+    }
+
+    @Synchronized
+    fun invalidatePlaylist(key: String) {
+        playlistBitmapCache.remove(key)
     }
 
     @Synchronized
     fun clear() {
         byteCache.clear()
         bitmapCache.clear()
+        playlistBitmapCache.clear()
     }
 }
 
@@ -67,6 +111,17 @@ fun rememberTrackCover(trackId: String?): ImageBitmap? {
             null
         } else {
             withContext(Dispatchers.IO) { CoverImageCache.loadBitmap(trackId) }
+        }
+    }
+    return bmp
+}
+
+@Composable
+fun rememberPlaylistCover(playlistKey: String?, fallbackTrackId: String?): ImageBitmap? {
+    val bmp by produceState<ImageBitmap?>(null, playlistKey, fallbackTrackId) {
+        value = withContext(Dispatchers.IO) {
+            val custom = playlistKey?.let { CoverImageCache.loadPlaylistBitmap(it) }
+            custom ?: fallbackTrackId?.takeUnless { it.startsWith("yt:") }?.let { CoverImageCache.loadBitmap(it) }
         }
     }
     return bmp

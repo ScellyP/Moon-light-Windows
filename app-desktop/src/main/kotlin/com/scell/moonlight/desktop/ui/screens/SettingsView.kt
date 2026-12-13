@@ -53,8 +53,11 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsView(
     settings: AppSettings,
+    coverFitStatus: String = "",
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRescanLibrary: () -> Unit,
+    onFitAllCovers: () -> Unit = {},
+    onOpenDuplicates: () -> Unit = {},
     onOpenCredits: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
@@ -94,6 +97,15 @@ fun SettingsView(
                 TextButton(onClick = onRescanLibrary) {
                     Text("Scan the sky", color = tint.accent)
                 }
+                TextButton(onClick = onFitAllCovers) {
+                    Text("Fit all covers", color = tint.accent)
+                }
+                TextButton(onClick = onOpenDuplicates) {
+                    Text("Find duplicates", color = tint.accent)
+                }
+            }
+            if (coverFitStatus.isNotBlank()) {
+                Text(coverFitStatus, color = tint.accent, fontSize = 12.sp)
             }
             var userName by remember(settings.userName) { mutableStateOf(settings.userName) }
             OutlinedTextField(
