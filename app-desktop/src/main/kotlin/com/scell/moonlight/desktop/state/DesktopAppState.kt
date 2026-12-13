@@ -1,5 +1,7 @@
 package com.scell.moonlight.desktop.state
 
+import com.scell.moonlight.audio.LoudnessMeter
+import com.scell.moonlight.audio.LoudnessStore
 import com.scell.moonlight.audio.Mp3Trim
 import com.scell.moonlight.audio.PlaybackController
 import com.scell.moonlight.audio.PlaybackState
@@ -9,12 +11,15 @@ import com.scell.moonlight.desktop.audio.DesktopTray
 import com.scell.moonlight.desktop.audio.VlcAudioBackend
 import com.scell.moonlight.desktop.audio.WindowsMediaSession
 import com.scell.moonlight.desktop.downloader.DownloadEngine
+import com.scell.moonlight.desktop.downloader.LoudnessWorker
 import com.scell.moonlight.desktop.downloader.ToolManager
+import com.scell.moonlight.library.BackupManager
 import com.scell.moonlight.library.DuplicateFinder
 import com.scell.moonlight.library.LibraryScanner
 import com.scell.moonlight.library.LibraryWatcher
 import com.scell.moonlight.library.MoonPhase
 import com.scell.moonlight.library.PlaylistCovers
+import com.scell.moonlight.library.SettingsMirror
 import com.scell.moonlight.library.SongEdits
 import com.scell.moonlight.library.SongLibrary
 import com.scell.moonlight.library.SongMemory
@@ -25,12 +30,14 @@ import com.scell.moonlight.model.Id3Tag
 import com.scell.moonlight.model.MoonlightFile
 import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.Track
+import com.scell.moonlight.network.AppUpdater
 import com.scell.moonlight.network.PodcastStore
 import com.scell.moonlight.network.SpotifyImport
 import com.scell.moonlight.network.YtMusicAuth
 import com.scell.moonlight.network.YtMusicBrowse
 import com.scell.moonlight.network.YtStream
 import com.scell.moonlight.network.YtSync
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,6 +104,8 @@ class DesktopAppState(
     private var watcher: LibraryWatcher? = null
 
     private var toolManager = ToolManager(File(settings.value.libraryRoot))
+    private val loudnessStore = LoudnessStore(File(appDataDir, "loudness.tsv"))
+    private val startupPrefs = StartupPreferences(File(appDataDir, "startup.json"))
     private var downloadEngine = DownloadEngine(
         libraryRoot = File(settings.value.libraryRoot),
         appDataDir = appDataDir,
@@ -107,11 +116,19 @@ class DesktopAppState(
         stateFile = File(appDataDir, "podcasts.json"),
         podcastsRootDir = File(settings.value.libraryRoot, "Podcasts"),
     )
+    private var _tracksRefForWorker: () -> List<Track> = { _tracks.value }
+    private var loudnessWorker: LoudnessWorker = LoudnessWorker(
+        store = loudnessStore,
+        tools = toolManager,
+        settingsProvider = { settings.value },
+        tracksProvider = { _tracksRefForWorker() },
+        onGainUpdated = { refreshPlaybackGain() },
+    )
 
     val ytStream = YtStream(fallbackResolver = { vid -> downloadEngine.resolveStreamUrl(vid) })
     private val ytSync = YtSync(appDataDir = appDataDir, isEnabled = { settings.value.syncYtm })
 
-    val controller = PlaybackController(
+    val controller: PlaybackController = PlaybackController(
         backend = backend,
         resumeStore = resumeStore,
         mediaSession = mediaSession,
@@ -122,6 +139,7 @@ class DesktopAppState(
             withContext(Dispatchers.IO) { ytStream.resolve(track.id) }
         },
         onInvalidateStream = { id -> ytStream.invalidate(id) },
+        gainResolver = { track -> loudnessWorker.resolveGain(track) },
         speedResolver = { track -> podcastStore.speedFor(track.id) },
         onTrackStarted = { track ->
             ytSync.played(track)
@@ -145,6 +163,28 @@ class DesktopAppState(
     val playback: StateFlow<PlaybackState> = controller.state
     val downloadJobs: StateFlow<List<DownloadEngine.DownloadJob>> = downloadEngine.jobs
     val podcastChannels: StateFlow<List<PodcastStore.Channel>> = podcastStore.channels
+    val loudnessProgress: StateFlow<LoudnessWorker.Progress> = loudnessWorker.progress
+
+    private val _backupStatus = MutableStateFlow("")
+    val backupStatus: StateFlow<String> = _backupStatus.asStateFlow()
+
+    private val _updateRelease = MutableStateFlow<AppUpdater.ReleaseInfo?>(null)
+    val updateRelease: StateFlow<AppUpdater.ReleaseInfo?> = _updateRelease.asStateFlow()
+
+    private val _updateStatus = MutableStateFlow("")
+    val updateStatus: StateFlow<String> = _updateStatus.asStateFlow()
+
+    private val _downloadedUpdateFile = MutableStateFlow<File?>(null)
+    val downloadedUpdateFile: StateFlow<File?> = _downloadedUpdateFile.asStateFlow()
+
+    private val _pendingCrashReport = MutableStateFlow(CrashReporter.readPendingCrash(appDataDir))
+    val pendingCrashReport: StateFlow<String?> = _pendingCrashReport.asStateFlow()
+
+    private val _showWelcomeDialog = MutableStateFlow(false)
+    val showWelcomeDialog: StateFlow<Boolean> = _showWelcomeDialog.asStateFlow()
+
+    private val _showWhatsNewDialog = MutableStateFlow(false)
+    val showWhatsNewDialog: StateFlow<Boolean> = _showWhatsNewDialog.asStateFlow()
 
     private val _tracks = MutableStateFlow<List<Track>>(emptyList())
     val tracks: StateFlow<List<Track>> = _tracks.asStateFlow()
@@ -279,6 +319,7 @@ class DesktopAppState(
         rescanLibrary()
         loadYtmHomeShelves()
         startPodcastPollingLoop()
+        evaluateStartupDialogs()
     }
 
     fun navigate(target: DesktopRoute) {
@@ -1017,10 +1058,19 @@ class DesktopAppState(
     // ---- Settings & Scanning ---------------------------------------------------------------------
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val prevRoot = settings.value.libraryRoot
+        val prev = settings.value
+        val prevRoot = prev.libraryRoot
         val updated = settingsStore.update(transform)
         controller.crossfadeSeconds = updated.crossfadeSeconds
         controller.pauseAtZeroVolume = updated.pauseAtZeroVolume
+        if (updated.gainMode != prev.gainMode ||
+            updated.loudLevel != prev.loudLevel ||
+            updated.preventClipping != prev.preventClipping ||
+            updated.autoAnalyse != prev.autoAnalyse
+        ) {
+            controller.refreshGain()
+        }
+        mirrorSettingsNow()
         if (updated.libraryRoot != prevRoot) {
             val newRoot = File(updated.libraryRoot)
             songMemory = SongMemory(newRoot)
@@ -1031,12 +1081,197 @@ class DesktopAppState(
             toolManager = ToolManager(newRoot)
             downloadEngine = DownloadEngine(newRoot, appDataDir, toolManager) { scope.launch { rescanLibrary() } }
             podcastStore = PodcastStore(File(appDataDir, "podcasts.json"), File(newRoot, "Podcasts"))
+            loudnessWorker = LoudnessWorker(
+                store = loudnessStore,
+                tools = toolManager,
+                settingsProvider = { settings.value },
+                tracksProvider = { _tracks.value },
+                onGainUpdated = { controller.refreshGain() },
+            )
             CoverImageCache.configure(appDataDir, newRoot)
             CoverImageCache.clear()
             refreshTools()
             startWatchingRoot(newRoot)
             rescanLibrary()
         }
+    }
+
+    // ---- Phase 6: Loudness, Backup/Restore, Settings Mirror, Updater & Startup ------------------
+
+    private fun refreshPlaybackGain() {
+        controller.refreshGain()
+    }
+
+    fun analyseLibraryLoudness(retryFailed: Boolean = false) {
+        loudnessWorker.analyseAll(_tracks.value, retryFailed = retryFailed)
+    }
+
+    fun cancelLoudnessAnalysis() {
+        loudnessWorker.cancelBatch()
+    }
+
+    fun trackLoudnessLabel(trackId: String?): String? {
+        if (trackId.isNullOrBlank() || YtStream.isOnline(trackId)) return null
+        val res = loudnessStore.get(File(trackId)) ?: return null
+        return String.format(Locale.ROOT, "%.1f LUFS • %.1f dBTP", res.lufs, res.peakDb)
+    }
+
+    fun mirrorSettingsNow() {
+        val cur = settings.value
+        val channels = podcastStore.channels.value.map {
+            SettingsMirror.ChannelEntry(it.id, it.name, it.auto, it.wifiOnly, it.keep, it.speed)
+        }
+        scope.launch(Dispatchers.IO) {
+            SettingsMirror.write(File(cur.libraryRoot), cur, channels)
+        }
+    }
+
+    fun createBackupZip(destFile: File) {
+        val root = File(settings.value.libraryRoot)
+        val cur = settings.value
+        val channels = podcastStore.channels.value.map {
+            SettingsMirror.ChannelEntry(it.id, it.name, it.auto, it.wifiOnly, it.keep, it.speed)
+        }
+        scope.launch(Dispatchers.IO) {
+            _backupStatus.value = "Packing library..."
+            SettingsMirror.write(root, cur, channels)
+            val res = BackupManager.createBackup(root, destFile) { msg ->
+                _backupStatus.value = msg
+            }
+            _backupStatus.value = res.fold(
+                onSuccess = { "Backup saved: ${it.archive.name} (${it.songCount} songs, ${it.playlistCount} playlists)" },
+                onFailure = { "Backup failed: ${it.message}" },
+            )
+        }
+    }
+
+    fun restoreBackupZip(zipFile: File) {
+        val root = File(settings.value.libraryRoot)
+        scope.launch(Dispatchers.IO) {
+            _backupStatus.value = "Restoring from ${zipFile.name}..."
+            val res = BackupManager.restoreBackup(zipFile, root) { msg ->
+                _backupStatus.value = msg
+            }
+            val msg = res.fold(
+                onSuccess = { r ->
+                    if (r.restoredComposeSettings) {
+                        SettingsMirror.read(root, settings.value)?.let { snap ->
+                            withContext(Dispatchers.Main) {
+                                settingsStore.update { snap.updated.copy(libraryRoot = root.absolutePath) }
+                                controller.crossfadeSeconds = snap.updated.crossfadeSeconds
+                                controller.pauseAtZeroVolume = snap.updated.pauseAtZeroVolume
+                                controller.refreshGain()
+                            }
+                        }
+                    }
+                    withContext(Dispatchers.Main) { rescanLibrary() }
+                    "Restored ${r.songCount} song(s), ${r.playlistCount} playlist(s), ${r.coverCount} cover(s)."
+                },
+                onFailure = { "Restore failed: ${it.message}" },
+            )
+            _backupStatus.value = msg
+        }
+    }
+
+    fun checkForUpdates(silentIfUpToDate: Boolean = false) {
+        scope.launch(Dispatchers.IO) {
+            _updateStatus.value = "Checking GitHub Releases..."
+            val res = AppUpdater.checkLatest()
+            res.fold(
+                onSuccess = { rel ->
+                    if (rel != null && AppUpdater.isNewer(rel.tag, AppVersion.CURRENT)) {
+                        _updateRelease.value = rel
+                        _updateStatus.value = "Update available: ${rel.tag}"
+                    } else {
+                        if (!silentIfUpToDate) {
+                            _updateStatus.value = "Up to date (v${AppVersion.CURRENT})."
+                        } else {
+                            _updateStatus.value = ""
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _updateStatus.value = if (silentIfUpToDate) "" else "Update check failed: ${err.message}"
+                },
+            )
+        }
+    }
+
+    fun downloadUpdate(release: AppUpdater.ReleaseInfo) {
+        val asset = release.asset ?: return
+        scope.launch(Dispatchers.IO) {
+            val destDir = File(appDataDir, "updates")
+            _updateStatus.value = "Downloading ${asset.name}..."
+            val res = AppUpdater.downloadAndVerify(asset, destDir) { p ->
+                val pct = (p * 100f).toInt()
+                _updateStatus.value = "Downloading ${asset.name} ($pct%)..."
+            }
+            res.fold(
+                onSuccess = { file ->
+                    _downloadedUpdateFile.value = file
+                    _updateStatus.value = "Verified ${file.name}. Ready to install."
+                },
+                onFailure = { err ->
+                    _updateStatus.value = "Update download failed: ${err.message}"
+                },
+            )
+        }
+    }
+
+    fun installDownloadedUpdate(file: File) {
+        try {
+            if (Desktop.isDesktopSupported()) {
+                Desktop.getDesktop().open(file)
+            }
+        } catch (e: Exception) {
+            _updateStatus.value = "Could not launch installer: ${e.message}"
+        }
+    }
+
+    fun dismissUpdatePrompt() {
+        _updateRelease.value = null
+    }
+
+    private fun evaluateStartupDialogs() {
+        if (_pendingCrashReport.value != null) return
+        val st = startupPrefs.load()
+        when {
+            !st.welcomeDone && settings.value.userName.isBlank() -> {
+                _showWelcomeDialog.value = true
+            }
+            st.whatsNewSeen == null -> {
+                startupPrefs.save(st.copy(whatsNewSeen = AppVersion.CURRENT))
+            }
+            st.whatsNewSeen != AppVersion.CURRENT -> {
+                _showWhatsNewDialog.value = true
+            }
+        }
+    }
+
+    fun completeWelcome(name: String) {
+        val cleaned = name.trim().take(16)
+        if (cleaned.isNotEmpty()) {
+            updateSettings { it.copy(userName = cleaned) }
+        }
+        val st = startupPrefs.load()
+        startupPrefs.save(st.copy(welcomeDone = true, whatsNewSeen = st.whatsNewSeen ?: AppVersion.CURRENT))
+        _showWelcomeDialog.value = false
+    }
+
+    fun openWhatsNew() {
+        _showWhatsNewDialog.value = true
+    }
+
+    fun dismissWhatsNew() {
+        val st = startupPrefs.load()
+        startupPrefs.save(st.copy(whatsNewSeen = AppVersion.CURRENT))
+        _showWhatsNewDialog.value = false
+    }
+
+    fun dismissCrashReport() {
+        CrashReporter.clearPendingCrash(appDataDir)
+        _pendingCrashReport.value = null
+        evaluateStartupDialogs()
     }
 
     fun rescanLibrary() {
@@ -1114,6 +1349,12 @@ class DesktopAppState(
     }
 
     fun release() {
+        val cur = settings.value
+        val channels = podcastStore.channels.value.map {
+            SettingsMirror.ChannelEntry(it.id, it.name, it.auto, it.wifiOnly, it.keep, it.speed)
+        }
+        SettingsMirror.write(File(cur.libraryRoot), cur, channels)
+        loudnessWorker.cancelBatch()
         watcher?.close()
         watcher = null
         tray.uninstall()

@@ -14,10 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +53,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -62,9 +68,11 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.scell.moonlight.desktop.state.CoverImageCache
+import com.scell.moonlight.desktop.state.CrashReporter
 import com.scell.moonlight.desktop.state.DesktopAppState
 import com.scell.moonlight.desktop.state.DesktopRoute
 import com.scell.moonlight.desktop.state.RightPanelTab
+import com.scell.moonlight.desktop.state.WhatsNewParser
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.desktop.theme.MoonlightDesktopTheme
 import com.scell.moonlight.desktop.theme.rememberDesktopTint
@@ -97,56 +105,59 @@ fun loadResourcePainter(path: String): Painter {
     return BitmapPainter(SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap())
 }
 
-fun main() = application {
-    val windowState = rememberWindowState(
-        size = DpSize(1280.dp, 820.dp),
-        position = WindowPosition(Alignment.Center),
-    )
-    val appIcon = remember { loadResourcePainter("icons/moonlight.png") }
-
-    val appState = remember {
-        DesktopAppState(
-            onShowWindow = {
-                windowState.isMinimized = false
-            },
-            onExitApp = {
-                exitApplication()
-            },
+fun main() {
+    CrashReporter.install()
+    application {
+        val windowState = rememberWindowState(
+            size = DpSize(1280.dp, 820.dp),
+            position = WindowPosition(Alignment.Center),
         )
-    }
+        val appIcon = remember { loadResourcePainter("icons/moonlight.png") }
 
-    DisposableEffect(Unit) {
-        onDispose { appState.release() }
-    }
-
-    val settings by appState.settings.collectAsState()
-    val playback by appState.playback.collectAsState()
-    val tint = rememberDesktopTint(
-        trackId = playback.currentTrack?.id,
-        settings = settings,
-        loadCoverBytes = CoverImageCache::loadBytes,
-    )
-
-    Window(
-        onCloseRequest = {
-            appState.release()
-            exitApplication()
-        },
-        state = windowState,
-        undecorated = true,
-        title = "${MoonlightInfo.APP_NAME} — Desktop",
-        icon = appIcon,
-    ) {
-        MoonlightDesktopTheme(darkTheme = !settings.lightMode, tint = tint) {
-            MoonlightDesktopApp(
-                windowState = windowState,
-                appIcon = appIcon,
-                appState = appState,
-                onClose = {
-                    appState.release()
+        val appState = remember {
+            DesktopAppState(
+                onShowWindow = {
+                    windowState.isMinimized = false
+                },
+                onExitApp = {
                     exitApplication()
                 },
             )
+        }
+
+        DisposableEffect(Unit) {
+            onDispose { appState.release() }
+        }
+
+        val settings by appState.settings.collectAsState()
+        val playback by appState.playback.collectAsState()
+        val tint = rememberDesktopTint(
+            trackId = playback.currentTrack?.id,
+            settings = settings,
+            loadCoverBytes = CoverImageCache::loadBytes,
+        )
+
+        Window(
+            onCloseRequest = {
+                appState.release()
+                exitApplication()
+            },
+            state = windowState,
+            undecorated = true,
+            title = "${MoonlightInfo.APP_NAME} — Desktop",
+            icon = appIcon,
+        ) {
+            MoonlightDesktopTheme(darkTheme = !settings.lightMode, tint = tint) {
+                MoonlightDesktopApp(
+                    windowState = windowState,
+                    appIcon = appIcon,
+                    appState = appState,
+                    onClose = {
+                        appState.release()
+                        exitApplication()
+                    },
+                )
+            }
         }
     }
 }
@@ -192,6 +203,14 @@ fun WindowScope.MoonlightDesktopApp(
     val ytmSearchBusy by appState.ytmSearchBusy.collectAsState()
     val importStatus by appState.importStatus.collectAsState()
     val podcastBusy by appState.podcastBusy.collectAsState()
+    val loudnessProgress by appState.loudnessProgress.collectAsState()
+    val backupStatus by appState.backupStatus.collectAsState()
+    val updateRelease by appState.updateRelease.collectAsState()
+    val updateStatus by appState.updateStatus.collectAsState()
+    val downloadedUpdateFile by appState.downloadedUpdateFile.collectAsState()
+    val pendingCrash by appState.pendingCrashReport.collectAsState()
+    val showWelcome by appState.showWelcomeDialog.collectAsState()
+    val showWhatsNew by appState.showWhatsNewDialog.collectAsState()
 
     val searchFocus = remember { FocusRequester() }
     var showCredits by remember { mutableStateOf(false) }
@@ -554,6 +573,11 @@ fun WindowScope.MoonlightDesktopApp(
                                 settings = settings,
                                 coverFitStatus = coverFitStatus,
                                 hasYtmCookies = hasYtmCookies,
+                                loudnessProgress = loudnessProgress,
+                                backupStatus = backupStatus,
+                                updateRelease = updateRelease,
+                                updateStatus = updateStatus,
+                                downloadedUpdateFile = downloadedUpdateFile,
                                 onUpdateSettings = appState::updateSettings,
                                 onRescanLibrary = appState::rescanLibrary,
                                 onFitAllCovers = appState::fitAllCovers,
@@ -563,6 +587,15 @@ fun WindowScope.MoonlightDesktopApp(
                                 },
                                 onImportYtmCookies = appState::importYoutubeCookies,
                                 onClearYtmCookies = appState::clearYoutubeCookies,
+                                onAnalyseLoudness = { appState.analyseLibraryLoudness(retryFailed = false) },
+                                onCancelLoudness = appState::cancelLoudnessAnalysis,
+                                onCreateBackup = appState::createBackupZip,
+                                onRestoreBackup = appState::restoreBackupZip,
+                                onMirrorSettings = appState::mirrorSettingsNow,
+                                onCheckUpdates = { appState.checkForUpdates(silentIfUpToDate = false) },
+                                onDownloadUpdate = appState::downloadUpdate,
+                                onInstallUpdate = appState::installDownloadedUpdate,
+                                onOpenWhatsNew = appState::openWhatsNew,
                                 onOpenCredits = { showCredits = true },
                             )
                         }
@@ -608,6 +641,9 @@ fun WindowScope.MoonlightDesktopApp(
             BottomPlayerBar(
                 playback = playback,
                 liked = playback.currentTrack?.let(appState::isLiked) == true,
+                loudnessLabel = remember(playback.currentTrack?.id, loudnessProgress.analyzedCount, settings.gainMode) {
+                    appState.trackLoudnessLabel(playback.currentTrack?.id)
+                },
                 showRightPanel = showRightPanel,
                 rightPanelTab = rightPanelTab,
                 onToggleLike = { playback.currentTrack?.let(appState::toggleLike) },
@@ -676,6 +712,27 @@ fun WindowScope.MoonlightDesktopApp(
     if (showCredits) {
         CreditsDialog(onDismiss = { showCredits = false })
     }
+    pendingCrash?.let { trace ->
+        CrashReportDialog(trace = trace, onDismiss = appState::dismissCrashReport)
+    }
+    if (showWelcome) {
+        WelcomeNameDialog(onDone = appState::completeWelcome)
+    }
+    if (showWhatsNew) {
+        WhatsNewDialog(onDismiss = appState::dismissWhatsNew)
+    }
+    updateRelease?.let { rel ->
+        if (route != DesktopRoute.Settings) {
+            UpdatePromptDialog(
+                release = rel,
+                status = updateStatus,
+                downloadedFile = downloadedUpdateFile,
+                onDownload = { appState.downloadUpdate(rel) },
+                onInstall = { downloadedUpdateFile?.let(appState::installDownloadedUpdate) },
+                onDismiss = appState::dismissUpdatePrompt,
+            )
+        }
+    }
 }
 
 @Composable
@@ -740,6 +797,151 @@ private fun CreditsDialog(onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = tint.accent)
+            }
+        },
+    )
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun CrashReportDialog(trace: String, onDismiss: () -> Unit) {
+    val tint = LocalDesktopTint.current
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tint.cardBg,
+        titleContentColor = tint.text,
+        textContentColor = tint.muted,
+        title = { Text("Moonlight crashed last time", fontWeight = FontWeight.Bold) },
+        text = {
+            Box(modifier = Modifier.height(220.dp).verticalScroll(rememberScrollState())) {
+                Text(trace, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { clipboard.setText(AnnotatedString(trace)) }) {
+                Text("Copy", color = tint.accent)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Continue", color = tint.accent)
+            }
+        },
+    )
+}
+
+@Composable
+private fun WelcomeNameDialog(onDone: (String) -> Unit) {
+    val tint = LocalDesktopTint.current
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { onDone("") },
+        containerColor = tint.cardBg,
+        titleContentColor = tint.text,
+        textContentColor = tint.muted,
+        title = { Text("Welcome to Moonlight", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("What should we call you in your Home greeting? (Optional)")
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 16) name = it },
+                    label = { Text("Your name") },
+                    singleLine = true,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDone("") }) { Text("Skip", color = tint.muted) }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onDone(name) },
+                colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+            ) {
+                Text("Continue", fontWeight = FontWeight.Bold)
+            }
+        },
+    )
+}
+
+@Composable
+private fun WhatsNewDialog(onDismiss: () -> Unit) {
+    val tint = LocalDesktopTint.current
+    val lines = remember { WhatsNewParser.loadBundled() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tint.cardBg,
+        titleContentColor = tint.text,
+        textContentColor = tint.muted,
+        title = { Text("What's New in Moonlight", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (item in lines) {
+                    when (item) {
+                        is WhatsNewParser.Line.Heading ->
+                            Text(item.text, color = tint.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        is WhatsNewParser.Line.Bullet ->
+                            Text("• ${item.text.replace("**", "")}", color = tint.muted, fontSize = 13.sp)
+                        is WhatsNewParser.Line.Paragraph ->
+                            Text(item.text.replace("**", ""), color = tint.muted, fontSize = 13.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Got it", color = tint.accent)
+            }
+        },
+    )
+}
+
+@Composable
+private fun UpdatePromptDialog(
+    release: com.scell.moonlight.network.AppUpdater.ReleaseInfo,
+    status: String,
+    downloadedFile: java.io.File?,
+    onDownload: () -> Unit,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tint = LocalDesktopTint.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tint.cardBg,
+        titleContentColor = tint.text,
+        textContentColor = tint.muted,
+        title = { Text("Update Available: ${release.tag}", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(release.name, color = tint.text, fontWeight = FontWeight.SemiBold)
+                if (release.body.isNotBlank()) {
+                    Text(release.body.take(500), fontSize = 12.sp)
+                }
+                if (status.isNotBlank()) {
+                    Text(status, color = tint.accent, fontSize = 12.sp)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Later", color = tint.muted) }
+        },
+        confirmButton = {
+            when {
+                downloadedFile != null -> Button(
+                    onClick = onInstall,
+                    colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+                ) { Text("Run Installer", fontWeight = FontWeight.Bold) }
+                release.asset != null -> Button(
+                    onClick = onDownload,
+                    colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+                ) { Text("Download", fontWeight = FontWeight.Bold) }
+                else -> TextButton(onClick = onDismiss) { Text("Close", color = tint.accent) }
             }
         },
     )

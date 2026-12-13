@@ -67,6 +67,7 @@ import com.scell.moonlight.desktop.theme.LocalDesktopTint
 fun BottomPlayerBar(
     playback: PlaybackState,
     liked: Boolean,
+    loudnessLabel: String? = null,
     showRightPanel: Boolean,
     rightPanelTab: RightPanelTab,
     onToggleLike: () -> Unit,
@@ -279,12 +280,20 @@ fun BottomPlayerBar(
             }
         }
 
-        // Right: Panels, Sleep Timer, Volume, Fullscreen
+        // Right: LUFS indicator, Panels, Sleep Timer, Volume, Fullscreen
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
         ) {
+            if (!loudnessLabel.isNullOrBlank()) {
+                Text(
+                    text = loudnessLabel.substringBefore(" •"),
+                    color = tint.muted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(end = 6.dp),
+                )
+            }
             IconButton(
                 onClick = { onToggleRightPanel(RightPanelTab.NOW_PLAYING) },
                 modifier = Modifier.size(30.dp),

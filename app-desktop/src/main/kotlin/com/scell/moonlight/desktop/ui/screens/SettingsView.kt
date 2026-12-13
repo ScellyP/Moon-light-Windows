@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -41,10 +42,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.scell.moonlight.desktop.downloader.LoudnessWorker
+import com.scell.moonlight.desktop.state.AppVersion
 import com.scell.moonlight.desktop.theme.AccentPalette
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.desktop.ui.components.ColorWheelDialog
+import com.scell.moonlight.library.BackupManager
 import com.scell.moonlight.model.AppSettings
+import com.scell.moonlight.network.AppUpdater
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
@@ -57,12 +62,26 @@ fun SettingsView(
     settings: AppSettings,
     coverFitStatus: String = "",
     hasYtmCookies: Boolean = false,
+    loudnessProgress: LoudnessWorker.Progress = LoudnessWorker.Progress(),
+    backupStatus: String = "",
+    updateRelease: AppUpdater.ReleaseInfo? = null,
+    updateStatus: String = "",
+    downloadedUpdateFile: File? = null,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRescanLibrary: () -> Unit,
     onFitAllCovers: () -> Unit = {},
     onOpenDuplicates: () -> Unit = {},
     onImportYtmCookies: (File) -> Unit = {},
     onClearYtmCookies: () -> Unit = {},
+    onAnalyseLoudness: () -> Unit = {},
+    onCancelLoudness: () -> Unit = {},
+    onCreateBackup: (File) -> Unit = {},
+    onRestoreBackup: (File) -> Unit = {},
+    onMirrorSettings: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onDownloadUpdate: (AppUpdater.ReleaseInfo) -> Unit = {},
+    onInstallUpdate: (File) -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onOpenCredits: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
@@ -270,15 +289,166 @@ fun SettingsView(
             }
         }
 
-        // About & Credits
-        SettingsCard("About & Credits") {
+        // Loudness Normalization (BS.1770 / EBU R128)
+        SettingsCard("Loudness Normalization") {
+            Text("Gain Mode", color = tint.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("off" to "Off", "track" to "Track", "album" to "Album").forEach { (mode, label) ->
+                    FilterChip(
+                        selected = settings.gainMode == mode,
+                        onClick = { onUpdateSettings { it.copy(gainMode = mode) } },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Text("Target Level", color = tint.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("quiet" to "Quiet (-19 LUFS)", "normal" to "Normal (-14 LUFS)", "loud" to "Loud (-11 LUFS)").forEach { (lvl, label) ->
+                    FilterChip(
+                        selected = settings.loudLevel == lvl,
+                        onClick = { onUpdateSettings { it.copy(loudLevel = lvl) } },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            SettingSwitchRow(
+                title = "Prevent clipping",
+                subtitle = "Limit gain using measured TruePeak or ReplayGain peak headroom",
+                checked = settings.preventClipping,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(preventClipping = on) } },
+            )
+            SettingSwitchRow(
+                title = "Auto-analyse tracks on play",
+                subtitle = "Measure uncached local files in background using ffmpeg/BS.1770",
+                checked = settings.autoAnalyse,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(autoAnalyse = on) } },
+            )
+            SettingSwitchRow(
+                title = "Write MOONLIGHT_LUFS ID3 tags to MP3s",
+                subtitle = "Cache measurements inside MP3 headers for instant cross-device sharing",
+                checked = settings.writeLoudnessTags,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(writeLoudnessTags = on) } },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = if (loudnessProgress.running) onCancelLoudness else onAnalyseLoudness,
+                    colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+                ) {
+                    Text(if (loudnessProgress.running) "Cancel Analysis" else "Analyse Library Now", fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = if (loudnessProgress.running) {
+                        "${loudnessProgress.done}/${loudnessProgress.total}: ${loudnessProgress.currentName}"
+                    } else {
+                        "${loudnessProgress.analyzedCount} track(s) measured in loudness.tsv"
+                    },
+                    color = tint.muted,
+                    fontSize = 12.sp,
+                )
+            }
+            if (loudnessProgress.running && loudnessProgress.total > 0) {
+                LinearProgressIndicator(
+                    progress = { (loudnessProgress.done.toFloat() / loudnessProgress.total).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    color = tint.accent,
+                    trackColor = tint.hoverBg,
+                )
+            }
+        }
+
+        // Portable Backup & Restore
+        SettingsCard("Backup & Portability") {
             Text(
-                text = "Moonlight Desktop — inspired by Gurupreet's ComposeSpotifyDesktop and powered by Moonlight Android compatibility.",
+                text = "Create or restore portable moonlight-backup-*.zip archives (Songs, playlists, covers, favorites, recents, edits, and compose-settings.json).",
+                color = tint.muted,
+                fontSize = 12.sp,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        SwingUtilities.invokeLater {
+                            val def = BackupManager.defaultBackupFile()
+                            val chooser = JFileChooser(def.parentFile).apply {
+                                dialogTitle = "Save Portable Moonlight Backup (.zip)"
+                                selectedFile = def
+                                fileFilter = FileNameExtensionFilter("Moonlight Backup (*.zip)", "zip")
+                            }
+                            if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                val chosen = chooser.selectedFile ?: return@invokeLater
+                                val finalZip = if (chosen.name.endsWith(".zip", true)) chosen else File("${chosen.absolutePath}.zip")
+                                onCreateBackup(finalZip)
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+                ) {
+                    Text("Create Backup ZIP...", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        SwingUtilities.invokeLater {
+                            val chooser = JFileChooser().apply {
+                                dialogTitle = "Select Moonlight Backup (.zip)"
+                                fileFilter = FileNameExtensionFilter("Moonlight Backup (*.zip)", "zip")
+                            }
+                            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                chooser.selectedFile?.let(onRestoreBackup)
+                            }
+                        }
+                    },
+                ) {
+                    Text("Restore Backup ZIP...")
+                }
+                TextButton(onClick = onMirrorSettings) {
+                    Text("Export compose-settings.json", color = tint.accent)
+                }
+            }
+            if (backupStatus.isNotBlank()) {
+                Text(backupStatus, color = tint.accent, fontSize = 12.sp)
+            }
+        }
+
+        // Updates, About & Credits
+        SettingsCard("Updates & About") {
+            Text(
+                text = "Moonlight Desktop v${AppVersion.CURRENT} — inspired by Gurupreet's ComposeSpotifyDesktop and compatible with Moonlight Android.",
                 color = tint.muted,
                 fontSize = 13.sp,
             )
-            TextButton(onClick = onOpenCredits) {
-                Text("View Credits & Notices", color = tint.accent)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onCheckUpdates) {
+                    Text("Check for Updates")
+                }
+                TextButton(onClick = onOpenWhatsNew) {
+                    Text("What's New", color = tint.accent)
+                }
+                TextButton(onClick = onOpenCredits) {
+                    Text("View Credits & Notices", color = tint.accent)
+                }
+            }
+            if (updateStatus.isNotBlank()) {
+                Text(updateStatus, color = tint.accent, fontSize = 12.sp)
+            }
+            val rel = updateRelease
+            if (rel != null && rel.asset != null && downloadedUpdateFile == null) {
+                Button(
+                    onClick = { onDownloadUpdate(rel) },
+                    colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+                ) {
+                    Text("Download ${rel.tag} (${rel.asset!!.name})", fontWeight = FontWeight.Bold)
+                }
+            }
+            if (downloadedUpdateFile != null) {
+                Button(
+                    onClick = { onInstallUpdate(downloadedUpdateFile) },
+                    colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
+                ) {
+                    Text("Run Installer (${downloadedUpdateFile.name})", fontWeight = FontWeight.Bold)
+                }
             }
         }
 

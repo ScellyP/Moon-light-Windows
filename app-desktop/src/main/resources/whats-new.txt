@@ -1,0 +1,9 @@
+# Moonlight for Windows 2.0.0
+
+Moonlight brings full compatibility with your Moonlight Android library in a custom Spotify-inspired desktop app.
+
+- **Library & Playlists**: Full support for Songs/, Audio/, playlists/*.json, favorites.txt, recents.txt, and song-edits.json.
+- **Audio Engine**: Dual-player libvlc engine with smooth equal-power crossfade, A-B loop points, speed control, and Windows SMTC media keys.
+- **Loudness Normalization**: ITU-R BS.1770 / EBU R128 loudness & TruePeak metering with ReplayGain fallback and ID3 tag caching.
+- **Online & Downloads**: YouTube Music streaming & search (@query), yt-dlp & ffmpeg auto-installer, chapter splitting, Spotify import, and Podcasts Hub.
+- **Portable Backups**: Export and restore moonlight-backup-*.zip archives and compose-settings.json cleanly across devices.
