@@ -128,7 +128,7 @@ class DesktopAppState(
         onGainUpdated = { refreshPlaybackGain() },
     )
 
-    val ytStream = YtStream(fallbackResolver = { vid -> downloadEngine.resolveStreamUrl(vid) })
+    val ytStream = YtStream(fallbackResolver = { vid -> if (settings.value.downloaderEnabled) downloadEngine.resolveStreamUrl(vid) else null })
     private val ytSync = YtSync(appDataDir = appDataDir, isEnabled = { settings.value.syncYtm })
 
     private val lanSyncManager = LanSyncManager(
@@ -341,7 +341,7 @@ class DesktopAppState(
             }
         }
         startWatchingRoot(File(settings.value.libraryRoot))
-        refreshTools()
+        if (settings.value.downloaderEnabled) refreshTools()
         rescanLibrary()
         loadYtmHomeShelves()
         startPodcastPollingLoop()
@@ -509,6 +509,10 @@ class DesktopAppState(
     }
 
     fun downloadYtmTracks(list: List<YtMusicBrowse.YtmTrack>, playlistName: String?) {
+        if (!settings.value.downloaderEnabled) {
+            showBanner("Enable the downloader in Settings first")
+            return
+        }
         downloadEngine.enqueueBatch(list, playlistName)
         showBanner("Queued ${list.size} download(s)")
     }
@@ -537,6 +541,31 @@ class DesktopAppState(
     }
 
     // ---- Downloads, Tools, Spotify & .moonlight Imports ------------------------------------------
+
+    /** Fetches yt-dlp and ffmpeg (only the missing ones) right after the user enables the downloader. */
+    private fun installDownloaderTools() {
+        if (_toolInstalling.value != null) return
+        scope.launch(Dispatchers.IO) {
+            val st = toolManager.status()
+            _toolInstalling.value = "Setting up downloader..."
+            var failure: String? = null
+            if (st.ytdlp == null) {
+                _toolInstalling.value = "Downloading yt-dlp.exe..."
+                toolManager.installYtDlp { p -> _toolInstalling.value = "Downloading yt-dlp.exe (${(p * 100).toInt()}%)..." }
+                    .onFailure { failure = "yt-dlp: ${it.message}" }
+            }
+            if (failure == null && st.ffmpeg == null) {
+                _toolInstalling.value = "Downloading ffmpeg..."
+                toolManager.installFfmpeg { p -> _toolInstalling.value = "Downloading ffmpeg (${(p * 100).toInt()}%)..." }
+                    .onFailure { failure = "ffmpeg: ${it.message}" }
+            }
+            withContext(Dispatchers.Main) {
+                _toolInstalling.value = null
+                refreshTools()
+                showBanner(failure?.let { "Downloader setup failed ($it). Toggle it off and on to retry." } ?: "Downloader ready")
+            }
+        }
+    }
 
     fun refreshTools() {
         val base = toolManager.status()
@@ -597,6 +626,10 @@ class DesktopAppState(
         playlistName: String?,
         splitChapters: Boolean,
     ) {
+        if (!settings.value.downloaderEnabled) {
+            showBanner("Enable the downloader in Settings first")
+            return
+        }
         val urls = rawInput.lines().map { it.trim() }.filter { it.startsWith("http", ignoreCase = true) }
         if (urls.isEmpty()) {
             showBanner("Paste one or more YouTube / audio links")
@@ -685,6 +718,10 @@ class DesktopAppState(
     }
 
     fun importSpotifyUrl(urlOrUri: String) {
+        if (!settings.value.downloaderEnabled) {
+            showBanner("Enable the downloader in Settings first")
+            return
+        }
         val parsedLink = SpotifyImport.parseLink(urlOrUri.trim())
         if (parsedLink == null) {
             _importStatus.value = "Enter a valid Spotify playlist or album link."
@@ -774,6 +811,10 @@ class DesktopAppState(
     }
 
     fun downloadPodcastEpisode(channel: PodcastStore.Channel, ep: PodcastStore.Episode) {
+        if (!settings.value.downloaderEnabled) {
+            showBanner("Enable the downloader in Settings first")
+            return
+        }
         podcastStore.setEpisodeState(channel.id, ep.videoId, "downloading")
         downloadEngine.enqueuePodcastEpisode(ep.videoId, ep.title, podcastStore.channelDir(channel.name)) { res ->
             res.fold(
@@ -1160,6 +1201,9 @@ class DesktopAppState(
             rescanLibrary()
             scope.launch(Dispatchers.IO) { lanSyncManager.updateLibraryRoot(newRoot) }
         }
+        if (updated.downloaderEnabled && !prev.downloaderEnabled) {
+            installDownloaderTools()
+        }
         if (updated.lanSyncEnabled != prev.lanSyncEnabled) {
             scope.launch(Dispatchers.IO) {
                 if (updated.lanSyncEnabled) {
@@ -1194,9 +1238,15 @@ class DesktopAppState(
                 }
             }
             // Keep pairing status refreshed until expiry or completion
-            while (isActive && lanSyncManager.status.value.pairingSession != null) {
-                delay(1000L)
-                lanSyncManager.refreshStatus()
+            // Only wake up to flip the UI when the session expires; the countdown ticks in the UI itself.
+            while (isActive) {
+                val session = lanSyncManager.status.value.pairingSession ?: break
+                val left = session.expiresAtMs - System.currentTimeMillis()
+                if (left <= 0L) {
+                    lanSyncManager.refreshStatus()
+                    break
+                }
+                delay(minOf(left + 50L, 1000L))
             }
         }
     }
@@ -1362,13 +1412,34 @@ class DesktopAppState(
         }
     }
 
+    /**
+     * Runs the downloaded installer. The MSI is preferred; if this Windows can't run it
+     * (no msiexec, MSI service error, unsupported platform) the .exe installer from the same release
+     * is downloaded, verified and launched instead.
+     */
     fun installDownloadedUpdate(file: File) {
-        try {
-            if (Desktop.isDesktopSupported()) {
-                Desktop.getDesktop().open(file)
+        scope.launch(Dispatchers.IO) {
+            val launched = AppUpdater.launchInstaller(file)
+            if (launched.isSuccess) {
+                _updateStatus.value = "Installer started. Follow the installer prompts to finish updating."
+                return@launch
             }
-        } catch (e: Exception) {
-            _updateStatus.value = "Could not launch installer: ${e.message}"
+            val fallback = _updateRelease.value?.fallbackAsset
+            if (!file.name.endsWith(".msi", true) || fallback == null) {
+                _updateStatus.value = "Could not launch installer: ${launched.exceptionOrNull()?.message}"
+                return@launch
+            }
+            _updateStatus.value = "MSI isn't supported here; downloading ${fallback.name}..."
+            AppUpdater.downloadAndVerify(fallback, File(appDataDir, "updates")) { p ->
+                _updateStatus.value = "Downloading ${fallback.name} (${(p * 100).toInt()}%)..."
+            }.fold(
+                onSuccess = { exe ->
+                    _downloadedUpdateFile.value = exe
+                    val r = AppUpdater.launchInstaller(exe)
+                    _updateStatus.value = if (r.isSuccess) "Installer started." else "Could not launch installer: ${r.exceptionOrNull()?.message}"
+                },
+                onFailure = { _updateStatus.value = "Fallback download failed: ${it.message}" },
+            )
         }
     }
 

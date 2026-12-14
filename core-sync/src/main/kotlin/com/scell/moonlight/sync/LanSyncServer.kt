@@ -142,7 +142,7 @@ class LanSyncServer(
                     activeConnections.incrementAndGet()
                     try {
                         val size = file.length()
-                        val etag = SyncManifestBuilder.sha256File(file)
+                        val etag = "${size.toString(16)}-${file.lastModified().toString(16)}" // cheap validator; hashing the whole file per request stalled large downloads
                         call.response.header(HttpHeaders.AcceptRanges, "bytes")
                         call.response.header(HttpHeaders.ETag, "\"$etag\"")
 
@@ -230,6 +230,11 @@ class LanSyncServer(
                     requirePeer(call) ?: return@post
                     val name = call.request.queryParameters["fileName"].orEmpty()
                     val expectedSha = call.request.queryParameters["sha256"]
+                    val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                    if (declared != null && declared > SyncProtocol.MAX_COVER_BYTES) {
+                        call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("Cover too large"))
+                        return@post
+                    }
                     val channel = call.receiveChannel()
                     val res = withContext(Dispatchers.IO) {
                         channel.toInputStream().use { input ->

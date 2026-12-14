@@ -371,7 +371,7 @@ class FfmpegAudioBackend : AudioBackend {
         val target = positionMs.coerceAtLeast(0L)
         decodeLock.withLock {
             val dec = stateLock.withLock { activeDecoder } ?: return
-            dec.seekTo(target)
+            if (!dec.seekTo(target)) return // seek failed: keep playing where we were instead of faking the position
             stateLock.withLock {
                 activePositionMs = target
             }

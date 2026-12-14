@@ -118,7 +118,7 @@ fun LeftSidebar(
                 onNavigate(DesktopRoute.Podcasts)
             }
         }
-        if (settings.downloadInDock) {
+        if (settings.downloadInDock && settings.downloaderEnabled) {
             SidebarNavButton("Downloads", Icons.Default.Download, activeRoute is DesktopRoute.Downloads, collapsed) {
                 onNavigate(DesktopRoute.Downloads)
             }

@@ -28,6 +28,8 @@ object AppUpdater {
         val body: String,
         val htmlUrl: String,
         val asset: ReleaseAsset?,
+        /** .exe installer from the same release, used when the .msi cannot be run on this system. */
+        val fallbackAsset: ReleaseAsset? = null,
     )
 
     fun parseSemver(version: String): Triple<Int, Int, Int>? {
@@ -56,6 +58,7 @@ object AppUpdater {
             val assetsArr = obj.optJSONArray("assets")
 
             var chosen: ReleaseAsset? = null
+            var fallback: ReleaseAsset? = null
             if (assetsArr != null) {
                 val parsed = (0 until assetsArr.length()).mapNotNull { i ->
                     val a = assetsArr.optJSONObject(i) ?: return@mapNotNull null
@@ -73,11 +76,50 @@ object AppUpdater {
                 chosen = parsed.firstOrNull { it.name.endsWith(".msi", true) }
                     ?: parsed.firstOrNull { it.name.endsWith(".exe", true) }
                     ?: parsed.firstOrNull { it.name.endsWith(".zip", true) }
+                if (chosen?.name?.endsWith(".msi", true) == true) {
+                    fallback = parsed.firstOrNull { it.name.endsWith(".exe", true) }
+                }
             }
-            ReleaseInfo(tag, name, body, htmlUrl, chosen)
+            ReleaseInfo(tag, name, body, htmlUrl, chosen, fallback)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** msiexec exit codes meaning "this system can't install the package" (vs. user cancel / success). */
+    private val MSI_UNSUPPORTED_CODES = setOf(1603, 1619, 1620, 1624, 1633, 1639, 1640)
+
+    /**
+     * Starts the installer. For .msi runs `msiexec /i` and waits a few seconds: a quick failure exit code
+     * (or missing msiexec) is reported as failure so the caller can fall back to the .exe installer.
+     * If msiexec is still running after the grace period the install UI is up and we return success.
+     */
+    fun launchInstaller(file: File): Result<Unit> = try {
+        if (file.name.endsWith(".msi", true)) {
+            val sysRoot = System.getenv("SystemRoot") ?: "C:\\Windows"
+            val msiexec = File(sysRoot, "System32\\msiexec.exe")
+            if (!msiexec.isFile) {
+                Result.failure(IllegalStateException("msiexec.exe not found (Windows Installer unavailable)"))
+            } else {
+                val proc = ProcessBuilder(msiexec.absolutePath, "/i", file.absolutePath, "/passive", "/norestart")
+                    .redirectErrorStream(true).start()
+                if (proc.waitFor(4, java.util.concurrent.TimeUnit.SECONDS)) {
+                    val code = proc.exitValue()
+                    when {
+                        code == 0 || code == 1641 || code == 3010 || code == 1602 -> Result.success(Unit)
+                        code in MSI_UNSUPPORTED_CODES -> Result.failure(IllegalStateException("MSI install not supported (exit $code)"))
+                        else -> Result.failure(IllegalStateException("msiexec exited with code $code"))
+                    }
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        } else {
+            ProcessBuilder(file.absolutePath).start()
+            Result.success(Unit)
+        }
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     fun checkLatest(repo: String = DEFAULT_REPO): Result<ReleaseInfo?> {

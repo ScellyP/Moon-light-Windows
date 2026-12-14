@@ -97,4 +97,6 @@ data class AppSettings(
     val syncYtm: Boolean = false,
     val lanSyncEnabled: Boolean = false,
     val lanSyncPort: Int = 28443,
+    /** Opt-in: yt-dlp + ffmpeg helper tools are only fetched/used once this is enabled. */
+    val downloaderEnabled: Boolean = false,
 )

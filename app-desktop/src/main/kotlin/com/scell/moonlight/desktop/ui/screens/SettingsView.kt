@@ -49,6 +49,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -515,7 +520,13 @@ fun SettingsView(
             // Downloads
             if (matches("downloads", "chapters", "dock", "sidebar")) {
                 SettingsSection("Downloads") {
-                    if (matches("downloads", "dock", "sidebar")) {
+                    SettingSwitchRow(
+                        title = "Enable downloader (yt-dlp + ffmpeg)",
+                        subtitle = "Off by default. Turning this on downloads the yt-dlp and ffmpeg helper tools (~100 MB) once; nothing is installed or run until then.",
+                        checked = settings.downloaderEnabled,
+                        onCheckedChange = { on -> onUpdateSettings { it.copy(downloaderEnabled = on) } },
+                    )
+                    if (settings.downloaderEnabled && matches("downloads", "dock", "sidebar")) {
                         SettingSwitchRow(
                             title = "Show Downloads in sidebar",
                             subtitle = "Display Downloads & Imports in the left navigation bar",
@@ -523,7 +534,7 @@ fun SettingsView(
                             onCheckedChange = { on -> onUpdateSettings { it.copy(downloadInDock = on) } },
                         )
                     }
-                    if (matches("downloads", "chapters", "keep")) {
+                    if (settings.downloaderEnabled && matches("downloads", "chapters", "keep")) {
                         SettingSwitchRow(
                             title = "Keep the full audio of chapter videos",
                             subtitle = "A video with chapters becomes a playlist of songs. With this on, the whole video's audio is also kept so a chapter song can be re-trimmed.",
@@ -938,7 +949,30 @@ fun SettingsView(
                     }
 
                     if (pairing != null) {
-                        val secsLeft = ((pairing.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                        var nowMs by remember(pairing.expiresAtMs) { mutableStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(pairing.expiresAtMs) {
+                            while (true) {
+                                delay(1000L)
+                                nowMs = System.currentTimeMillis()
+                            }
+                        }
+                        val secsLeft = ((pairing.expiresAtMs - nowMs) / 1000L).coerceAtLeast(0L)
+                        // Build the QR once per session as a single Path (~1k rects) instead of re-looping every cell on redraw.
+                        val qrPath = remember(pairing.qrPayloadJson) {
+                            val n = pairing.qrSize.coerceAtLeast(1)
+                            Path().apply {
+                                for (y in 0 until n) {
+                                    var x = 0
+                                    while (x < n) {
+                                        if (pairing.qrBits[y * n + x]) {
+                                            val start = x
+                                            while (x < n && pairing.qrBits[y * n + x]) x++
+                                            addRect(Rect(start.toFloat(), y.toFloat(), x.toFloat(), y + 1f))
+                                        } else x++
+                                    }
+                                }
+                            }
+                        }
                         Surface(
                             color = tint.panelBg,
                             shape = RoundedCornerShape(8.dp),
@@ -957,18 +991,8 @@ fun SettingsView(
                                 ) {
                                     Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
                                         val n = pairing.qrSize.coerceAtLeast(1)
-                                        val cellW = size.width / n
-                                        val cellH = size.height / n
-                                        for (y in 0 until n) {
-                                            for (x in 0 until n) {
-                                                if (pairing.qrBits[y * n + x]) {
-                                                    drawRect(
-                                                        color = Color.Black,
-                                                        topLeft = Offset(x * cellW, y * cellH),
-                                                        size = Size(cellW + 0.5f, cellH + 0.5f),
-                                                    )
-                                                }
-                                            }
+                                        scale(scaleX = size.width / n, scaleY = size.height / n, pivot = Offset.Zero) {
+                                            drawPath(qrPath, Color.Black)
                                         }
                                     }
                                 }

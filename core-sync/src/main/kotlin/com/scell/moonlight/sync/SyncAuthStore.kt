@@ -37,12 +37,40 @@ class SyncAuthStore(
             return ab.size == bb.size && MessageDigest.isEqual(ab, bb)
         }
 
-        fun discoverLanIpv4Addresses(): List<String> = try {
+        private val VIRTUAL_IFACE_HINTS = listOf(
+            "vethernet", "vmware", "virtualbox", "hyper-v", "wsl", "docker", "vpn", "tap-", "tun", "loopback", "bluetooth",
+        )
+        @Volatile private var cachedAddrs: List<String> = emptyList()
+        @Volatile private var cachedAtMs = 0L
+
+        /** Address the OS would use for outbound LAN traffic (no packet is actually sent). */
+        private fun defaultRouteIpv4(): String? = try {
+            java.net.DatagramSocket().use { s ->
+                s.connect(java.net.InetAddress.getByName("192.0.2.1"), 9)
+                (s.localAddress as? Inet4Address)?.hostAddress?.takeIf { it != "0.0.0.0" }
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        /** Cached for 5s: NetworkInterface enumeration is slow on Windows with many virtual adapters. */
+        fun discoverLanIpv4Addresses(): List<String> {
+            val now = System.currentTimeMillis()
+            if (cachedAddrs.isNotEmpty() && now - cachedAtMs < 5_000L) return cachedAddrs
+            val fresh = discoverUncached()
+            cachedAddrs = fresh
+            cachedAtMs = now
+            return fresh
+        }
+
+        private fun discoverUncached(): List<String> = try {
             val result = ArrayList<String>()
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
             while (interfaces.hasMoreElements()) {
                 val iface = interfaces.nextElement()
                 if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                val label = (iface.displayName.orEmpty() + " " + iface.name.orEmpty()).lowercase()
+                if (VIRTUAL_IFACE_HINTS.any { label.contains(it) }) continue
                 val addrs = iface.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
@@ -51,7 +79,8 @@ class SyncAuthStore(
                     }
                 }
             }
-            result.distinct()
+            val preferred = defaultRouteIpv4()
+            result.distinct().sortedByDescending { it == preferred }
         } catch (_: Exception) {
             emptyList()
         }
@@ -136,7 +165,7 @@ class SyncAuthStore(
             expiresAtMs = expiresAt,
         )
         val payloadJson = json.encodeToString(payload)
-        val qr = QrCodeEncoder.encode(payloadJson, preferredSize = 220)
+        val qr = QrCodeEncoder.encode(payloadJson)
         val session = SyncPairingSession(
             pin = pin,
             expiresAtMs = expiresAt,

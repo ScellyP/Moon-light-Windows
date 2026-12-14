@@ -1,9 +1,11 @@
-# Moonlight for Windows 2.1.0
+# Moonlight for Windows
 
-Moonlight brings full compatibility with your Moonlight Android library in a custom Spotify-inspired desktop app.
+What's new since the previous version:
 
-- **Bidirectional LAN Sync**: Secure HTTPS (TLS 1.3 + pinned cert) + mDNS discovery with 6-digit PIN/QR pairing, pre-sync snapshots, SHA-256 verification, and `.sync-trash` protection to sync songs, playlists, covers, likes, recents, edits, and podcasts with Moonlight Android (`v2.01.00+`).
-- **Built-in FFmpeg Audio Engine**: Pure bundled FFmpeg playback with equal-power crossfade, A-B loop points, pitch-preserving speed control, and Windows SMTC media keys (no VLC installation required).
-- **Library & Playlists**: Full support for Songs/, Audio/, playlists/*.json, favorites.txt, recents.txt, song-edits.json, and direct `.moonlight` / ZIP exports to Downloads.
-- **Loudness Normalization**: ITU-R BS.1770 / EBU R128 loudness & TruePeak metering with ReplayGain fallback and ID3 tag caching.
-- **Online & Downloads**: YouTube Music streaming & search (@query), yt-dlp & ffmpeg auto-installer, chapter splitting, Spotify import, and Podcasts Hub.
+- **LAN Sync pairing no longer lags**: the pairing QR is drawn as one cached shape instead of ~24,000 rectangles per frame, the countdown now ticks correctly, and background polling during pairing was removed.
+- **Pairing uses the right network address**: virtual adapters (VMware, WSL, Hyper-V, VPN) are skipped and your default LAN address is listed first, so the phone can actually reach this PC. mDNS now advertises on that same address.
+- **YouTube Music playback**: streams are read ahead on a background thread using 1 MB range requests, which fixes the stutter/pause every second and makes the seek bar work.
+- **Seeking**: a failed seek no longer moves the progress bar while audio keeps playing from the old spot.
+- **LAN Sync downloads**: large files no longer pause to hash the whole file before sending; cover uploads are size-limited.
+- **Updater**: if the MSI can't be installed on your Windows version, Moonlight downloads and runs the .exe installer from the same release automatically.
+- **Downloader is optional**: yt-dlp and ffmpeg are no longer touched at startup. Enable "Downloader" in Settings to download them on demand.

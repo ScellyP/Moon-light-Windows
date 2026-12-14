@@ -304,11 +304,12 @@ internal class FfmpegAudioDecoder private constructor(
         httpStream?.abort()
     }
 
-    fun seekTo(positionMs: Long) {
-        if (closed) return
-        val fmt = fmtCtx ?: return
-        val cCtx = codecCtx ?: return
-        val swr = swrCtx ?: return
+    /** Returns false when FFmpeg could not seek (e.g. server without Range support); position is left unchanged. */
+    fun seekTo(positionMs: Long): Boolean {
+        if (closed) return false
+        val fmt = fmtCtx ?: return false
+        val cCtx = codecCtx ?: return false
+        val swr = swrCtx ?: return false
         val clampedMs = positionMs.coerceAtLeast(0L)
         val stream = fmt.streams(audioStreamIndex)
         val targetTs = av_rescale_q(clampedMs * 1000L, avTimeBase, stream.time_base())
@@ -321,7 +322,9 @@ internal class FfmpegAudioDecoder private constructor(
             swrDrained = false
             decodedEndMs = clampedMs.toDouble()
             currentPositionMs = clampedMs
+            return true
         }
+        return false
     }
 
     /**

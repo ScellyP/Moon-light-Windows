@@ -21,7 +21,9 @@ class MdnsAdvertiser {
     ): Boolean {
         stop()
         return try {
-            val addr = bindAddress ?: InetAddress.getLocalHost()
+            val addr = bindAddress
+                ?: SyncAuthStore.discoverLanIpv4Addresses().firstOrNull()?.let { InetAddress.getByName(it) }
+                ?: InetAddress.getLocalHost()
             val instance = JmDNS.create(addr, deviceInfo.deviceName)
             val txt = mapOf(
                 "deviceId" to deviceInfo.deviceId,

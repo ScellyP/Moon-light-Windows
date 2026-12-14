@@ -14,7 +14,12 @@ object QrCodeEncoder {
         val bits: BooleanArray,
     )
 
-    fun encode(payload: String, preferredSize: Int = 256): Matrix {
+    /**
+     * Returns the native module matrix (one entry per QR module, ~45x45 for the pairing payload),
+     * NOT a pixel-scaled bitmap. Callers scale it when drawing; passing a large size here makes
+     * ZXing upscale to that many pixels (e.g. 220x220 = 48k cells) which made the UI crawl.
+     */
+    fun encode(payload: String, preferredSize: Int = 1): Matrix {
         val hints = mapOf(
             EncodeHintType.CHARACTER_SET to "UTF-8",
             EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
