@@ -100,6 +100,12 @@ class PlaybackControllerTest {
     @TempDir
     lateinit var tempDir: File
 
+    /** Polls instead of a fixed sleep: the controller's ticker can be late on a busy CI runner. */
+    private suspend fun waitFor(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) delay(25L)
+    }
+
     private fun track(id: String) = Track(
         id = id,
         uri = "file:///music/$id.mp3",
@@ -155,14 +161,14 @@ class PlaybackControllerTest {
         assertEquals(3000L, controller.state.value.loopEndMs)
 
         // Wait briefly for ticker to loop back to A when pos >= B
-        delay(350L)
+        waitFor { backend.posMs == 1000L }
         assertEquals(1000L, backend.posMs)
         controller.cycleLoop() // clear A-B loop
 
         // Trigger crossfade near end of track 1 -> track 2
         controller.crossfadeSeconds = 4
         backend.posMs = 8000L // remaining 2000ms <= 4500ms window
-        delay(350L)
+        waitFor { backend.crossfadedUri != null && controller.state.value.currentTrack?.id == "2" }
         assertEquals("file:///music/2.mp3", backend.crossfadedUri)
         assertEquals("2", controller.state.value.currentTrack?.id)
 
