@@ -113,4 +113,34 @@ class SongLibraryTest {
         assertTrue(lib.deleteByName("ManualEmpty"))
         assertFalse("ManualEmpty" in lib.readPlaylists().map { it.name })
     }
+
+    @Test
+    fun unsortedAutoReceivesUnassignedSongsAndRemovesWhenAddedElsewhere() {
+        val lib = SongLibrary(root)
+        lib.ensureSongsDir()
+        val a = File(root, "Songs/FreeSong.mp3").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val b = File(root, "Songs/SortedSong.mp3").apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+
+        assertTrue(lib.create("Favorites"))
+        assertTrue(lib.addSong("Favorites", "Songs/SortedSong.mp3", "SortedSong", b.length()))
+
+        assertTrue(lib.reconcileUnsorted(listOf(a, b)))
+        val unsorted = lib.readPlaylists().first { SongLibrary.isUnsortedName(it.name) }
+        assertEquals(listOf("Songs/FreeSong.mp3"), unsorted.songs.map { it.ref })
+
+        // Unsorted cannot be renamed or deleted
+        assertFalse(lib.rename("Unsorted", "Other"))
+        assertFalse(lib.deleteByName("Unsorted"))
+
+        // Adding a song from Unsorted into another playlist removes it from Unsorted automatically
+        assertTrue(lib.addSong("Favorites", "Songs/FreeSong.mp3", "FreeSong", a.length()))
+        val unsortedAfter = lib.readPlaylists().first { SongLibrary.isUnsortedName(it.name) }
+        assertTrue(unsortedAfter.songs.isEmpty())
+
+        // Removing a song from its last playlist moves it back into Unsorted
+        assertTrue(lib.removeSong("Favorites", "Songs/FreeSong.mp3"))
+        assertTrue(lib.ensureUnsortedStateForRef("Songs/FreeSong.mp3", "FreeSong", a.length()))
+        val unsortedRestored = lib.readPlaylists().first { SongLibrary.isUnsortedName(it.name) }
+        assertEquals(listOf("Songs/FreeSong.mp3"), unsortedRestored.songs.map { it.ref })
+    }
 }

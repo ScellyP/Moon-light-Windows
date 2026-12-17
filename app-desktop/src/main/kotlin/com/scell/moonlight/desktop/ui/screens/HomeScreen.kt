@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -107,9 +108,12 @@ fun HomeScreen(
         if (userName.isBlank()) base else "$base, $userName"
     }
 
+    val constellations = remember(playlists) { playlists.filterNot { com.scell.moonlight.library.SongLibrary.isUnsortedName(it.name) } }
+    val unsortedPl = remember(playlists) { playlists.firstOrNull { com.scell.moonlight.library.SongLibrary.isUnsortedName(it.name) } }
     val allIds = remember(tracks) { tracks.map { it.id } }
     val likedIds = remember(likedRefs, tracksByRef) { likedRefs.mapNotNull { tracksByRef[it]?.id } }
     val recentIds = remember(recentRefs, tracksByRef) { recentRefs.mapNotNull { tracksByRef[it]?.id } }
+    val unsortedIds = remember(unsortedPl, tracksByRef) { unsortedPl?.songs?.mapNotNull { tracksByRef[it.ref]?.id }.orEmpty() }
     val artists = remember(searchIndex) { searchIndex.allArtists() }
 
     LazyColumn(
@@ -125,7 +129,7 @@ fun HomeScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(greeting, color = tint.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    val plWord = if (playlists.size == 1) "Constellation" else "Constellations"
+                    val plWord = if (constellations.size == 1) "Constellation" else "Constellations"
                     val starWord = if (tracks.size == 1) "Star" else "Stars"
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -133,7 +137,7 @@ fun HomeScreen(
                     ) {
                         MoonPhaseIcon(fraction = moonPhase.fraction, modifier = Modifier.size(14.dp))
                         Text(
-                            text = "${moonPhase.name} · ${playlists.size} $plWord · ${tracks.size} $starWord",
+                            text = "${moonPhase.name} · ${constellations.size} $plWord · ${tracks.size} $starWord",
                             color = tint.muted,
                             fontSize = 13.sp,
                         )
@@ -170,7 +174,7 @@ fun HomeScreen(
                 add(QuickTile("Liked Songs", Icons.Default.Favorite, "@liked", likedIds.firstOrNull(), likedIds, DesktopRoute.LikedSongs))
                 add(QuickTile("All Songs", Icons.Default.MusicNote, "@all", allIds.firstOrNull(), allIds, DesktopRoute.AllSongs))
                 add(QuickTile("Recently Played", Icons.Default.History, "@recent", recentIds.firstOrNull(), recentIds, DesktopRoute.RecentSongs))
-                playlists.take(3).forEach { pl ->
+                constellations.take(3).forEach { pl ->
                     val plIds = pl.songs.mapNotNull { tracksByRef[it.ref]?.id }
                     add(QuickTile(pl.name, Icons.AutoMirrored.Filled.QueueMusic, pl.id, plIds.firstOrNull(), plIds, DesktopRoute.PlaylistDetail(pl.id)))
                 }
@@ -205,11 +209,11 @@ fun HomeScreen(
         }
 
         // Constellations shelf (Playlists)
-        if (playlists.isNotEmpty()) {
+        if (constellations.isNotEmpty()) {
             item("constellations-shelf") {
                 ShelfSection(title = "Constellations") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(playlists, key = { it.id }) { pl ->
+                        items(constellations, key = { it.id }) { pl ->
                             val plIds = remember(pl, tracksByRef) { pl.songs.mapNotNull { tracksByRef[it.ref]?.id } }
                             val cover = rememberPlaylistCover(pl.id, plIds.firstOrNull())
                             val songWord = if (pl.songs.size == 1) "song" else "songs"
@@ -223,6 +227,65 @@ fun HomeScreen(
                                 onPlay = { plIds.firstOrNull()?.let { first -> onPlayIds(plIds, first) } },
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Built-in playlists shelf (All Songs, Unsorted, Liked Songs, Recently Played)
+        item("built-in-shelf") {
+            ShelfSection(title = "Built-in") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    item("builtin-all") {
+                        val cover = rememberPlaylistCover("@all", allIds.firstOrNull())
+                        SpotifyShelfCard(
+                            title = "All Songs",
+                            subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
+                            cover = cover,
+                            placeholderIcon = Icons.Default.MusicNote,
+                            canPlay = allIds.isNotEmpty(),
+                            onOpen = { onNavigate(DesktopRoute.AllSongs) },
+                            onPlay = { allIds.firstOrNull()?.let { first -> onPlayIds(allIds, first) } },
+                        )
+                    }
+                    if (unsortedPl != null) {
+                        item("builtin-unsorted") {
+                            val cover = rememberPlaylistCover(unsortedPl.id, unsortedIds.firstOrNull())
+                            val songWord = if (unsortedIds.size == 1) "song" else "songs"
+                            SpotifyShelfCard(
+                                title = "Unsorted",
+                                subtitle = if (unsortedIds.isEmpty()) "All songs sorted" else "${unsortedIds.size} $songWord",
+                                cover = cover,
+                                placeholderIcon = Icons.Default.LibraryMusic,
+                                canPlay = unsortedIds.isNotEmpty(),
+                                onOpen = { onNavigate(DesktopRoute.PlaylistDetail(unsortedPl.id)) },
+                                onPlay = { unsortedIds.firstOrNull()?.let { first -> onPlayIds(unsortedIds, first) } },
+                            )
+                        }
+                    }
+                    item("builtin-liked") {
+                        val cover = rememberPlaylistCover("@liked", likedIds.firstOrNull())
+                        SpotifyShelfCard(
+                            title = "Liked Songs",
+                            subtitle = "${likedIds.size} liked",
+                            cover = cover,
+                            placeholderIcon = Icons.Default.Favorite,
+                            canPlay = likedIds.isNotEmpty(),
+                            onOpen = { onNavigate(DesktopRoute.LikedSongs) },
+                            onPlay = { likedIds.firstOrNull()?.let { first -> onPlayIds(likedIds, first) } },
+                        )
+                    }
+                    item("builtin-recent") {
+                        val cover = rememberPlaylistCover("@recent", recentIds.firstOrNull())
+                        SpotifyShelfCard(
+                            title = "Recently Played",
+                            subtitle = "${recentIds.size} ${if (recentIds.size == 1) "track" else "tracks"}",
+                            cover = cover,
+                            placeholderIcon = Icons.Default.History,
+                            canPlay = recentIds.isNotEmpty(),
+                            onOpen = { onNavigate(DesktopRoute.RecentSongs) },
+                            onPlay = { recentIds.firstOrNull()?.let { first -> onPlayIds(recentIds, first) } },
+                        )
                     }
                 }
             }

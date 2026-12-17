@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.state.DesktopRoute
 import com.scell.moonlight.desktop.state.rememberPlaylistCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
+import com.scell.moonlight.library.SongLibrary
 import com.scell.moonlight.model.AppSettings
 import com.scell.moonlight.model.Playlist
 import com.scell.moonlight.model.Track
@@ -146,11 +147,14 @@ fun LeftSidebar(
             }
         }
 
+        val constellations = remember(playlists) {
+            playlists.filterNot { SongLibrary.isUnsortedName(it.name) }
+        }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (playlists.isEmpty() && !collapsed) {
+            if (constellations.isEmpty() && !collapsed) {
                 item("empty-constellations") {
                     Text(
                         text = "No constellations yet",
@@ -160,7 +164,7 @@ fun LeftSidebar(
                     )
                 }
             }
-            items(playlists, key = { it.id }) { pl ->
+            items(constellations, key = { it.id }) { pl ->
                 val selected = activeRoute is DesktopRoute.PlaylistDetail && activeRoute.playlistId == pl.id
                 val firstTrackId = remember(pl, tracksByRef) { pl.songs.firstNotNullOfOrNull { tracksByRef[it.ref]?.id } }
                 val cover = rememberPlaylistCover(pl.id, firstTrackId)

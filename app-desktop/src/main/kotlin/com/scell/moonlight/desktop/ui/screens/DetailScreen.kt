@@ -803,7 +803,7 @@ fun DetailScreen(
 
     pickerTracks?.let { list ->
         PlaylistPickerDialog(
-            playlists = allPlaylists,
+            playlists = allPlaylists.filterNot { com.scell.moonlight.library.SongLibrary.isUnsortedName(it.name) },
             onPick = { plName ->
                 onAddToPlaylist(plName, list)
                 pickerTracks = null

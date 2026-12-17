@@ -114,6 +114,7 @@ class LibraryScanner(
             library.migrateFolders(files)
             library.relinkAndBackfill(files)
             library.pruneEmptyFolderPlaylists(files)
+            library.reconcileUnsorted(files)
         } catch (_: Exception) {
         }
 

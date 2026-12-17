@@ -276,7 +276,8 @@ fun SearchScreen(
                         )
                     }
                 }
-                itemsIndexed(playlists, key = { _, p -> p.id }) { idx, pl ->
+                val shownPlaylists = playlists.filterNot { com.scell.moonlight.library.SongLibrary.isUnsortedName(it.name) }
+                itemsIndexed(shownPlaylists, key = { _, p -> p.id }) { idx, pl ->
                     val firstId = pl.songs.firstNotNullOfOrNull { tracksByRef[it.ref]?.id }
                     val songWord = if (pl.songs.size == 1) "song" else "songs"
                     TiltedBrowseCard(

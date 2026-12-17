@@ -31,6 +31,7 @@ class SongLibrary(
     companion object {
         const val SONGS_PREFIX = "Songs"
         const val AUDIO_PREFIX = "Audio"
+        const val UNSORTED_PLAYLIST = "Unsorted"
         const val FORMAT = MoonlightInfo.PLAYLIST_FORMAT
         const val VERSION = MoonlightInfo.PLAYLIST_SCHEMA_VERSION
         const val MAX_MANIFEST_BYTES = 2_000_000L
@@ -38,6 +39,9 @@ class SongLibrary(
 
         private val ID_RE = Regex("^[a-z0-9][a-z0-9-]{0,79}$")
         private val CHAPTER_SRC_RE = Regex("[0-9a-f]{40}\\.mp3")
+
+        fun isUnsortedName(name: String): Boolean =
+            name.trim().equals(UNSORTED_PLAYLIST, ignoreCase = true)
 
         fun slug(name: String): String {
             val folded = Normalizer.normalize(name.trim(), Normalizer.Form.NFD)
@@ -392,6 +396,7 @@ class SongLibrary(
 
     @Synchronized
     fun deleteByName(name: String): Boolean {
+        if (isUnsortedName(name)) return false
         val m = findByName(name) ?: return false
         val source = m.optString("source")
         val songCount = m.optJSONArray("songs")?.length() ?: 0
@@ -425,6 +430,7 @@ class SongLibrary(
 
     @Synchronized
     fun rename(oldName: String, newName: String): Boolean {
+        if (isUnsortedName(oldName) || isUnsortedName(newName)) return false
         val m = findByName(oldName) ?: return false
         if (m.optString("source") != "user") return false
         val clean = newName.trim().take(60)
@@ -484,8 +490,15 @@ class SongLibrary(
             songs.put(entry)
             changed = true
         }
-        if (!changed) return true
-        return save(m, overwrite = true)
+        if (!changed) {
+            if (!isUnsortedName(name)) removeSong(UNSORTED_PLAYLIST, ref)
+            return true
+        }
+        val ok = save(m, overwrite = true)
+        if (ok && !isUnsortedName(name)) {
+            removeSong(UNSORTED_PLAYLIST, ref)
+        }
+        return ok
     }
 
     @Synchronized
@@ -711,5 +724,88 @@ class SongLibrary(
             if (validId(id) && softDeleteId(id)) pruned++
         }
         return pruned
+    }
+
+    /**
+     * Ensures that [ref] lives in the built-in Unsorted playlist if (and only if) it belongs to
+     * zero other non-curated playlists. Called by UI actions such as removing a song from a playlist.
+     */
+    @Synchronized
+    fun ensureUnsortedStateForRef(ref: String, title: String, size: Long = 0L): Boolean {
+        if (!isSafeRef(ref)) return false
+        val inOtherPlaylist = readAll().any { m ->
+            if (m.optString("source") == "curated") return@any false
+            if (isUnsortedName(m.optString("name"))) return@any false
+            val songs = m.optJSONArray("songs") ?: return@any false
+            (0 until songs.length()).any { i -> songs.optJSONObject(i)?.optString("ref") == ref }
+        }
+        return if (inOtherPlaylist) {
+            removeSong(UNSORTED_PLAYLIST, ref)
+        } else {
+            addSong(UNSORTED_PLAYLIST, ref, title.ifBlank { File(ref).nameWithoutExtension }, size)
+        }
+    }
+
+    /**
+     * Reconciles the built-in Unsorted playlist against [sortedFiles]:
+     * - Removes any ref from Unsorted if that ref belongs to at least one other playlist.
+     * - Adds any library file that belongs to zero other playlists into Unsorted.
+     */
+    @Synchronized
+    fun reconcileUnsorted(sortedFiles: List<File>): Boolean {
+        val assignedRefs = HashSet<String>()
+        var unsortedManifest: JSONObject? = null
+        for (m in readAll()) {
+            if (m.optString("source") == "curated") continue
+            val name = m.optString("name")
+            if (isUnsortedName(name)) {
+                if (unsortedManifest == null) unsortedManifest = m
+                continue
+            }
+            val songs = m.optJSONArray("songs") ?: continue
+            for (i in 0 until songs.length()) {
+                val r = songs.optJSONObject(i)?.optString("ref").orEmpty()
+                if (r.isNotEmpty()) assignedRefs.add(r)
+            }
+        }
+
+        val m = unsortedManifest ?: JSONObject()
+            .put("id", freeId("pl-", UNSORTED_PLAYLIST))
+            .put("name", UNSORTED_PLAYLIST)
+            .put("source", "user")
+            .put("songs", JSONArray())
+
+        val oldSongs = m.optJSONArray("songs") ?: JSONArray()
+        val kept = JSONArray()
+        val inUnsorted = HashSet<String>()
+        var changed = false
+
+        for (i in 0 until oldSongs.length()) {
+            val s = oldSongs.optJSONObject(i) ?: continue
+            val r = s.optString("ref")
+            if (r.isEmpty() || r in assignedRefs || !inUnsorted.add(r)) {
+                changed = true
+            } else {
+                kept.put(s)
+            }
+        }
+
+        for (f in sortedFiles) {
+            val ref = refFor(f) ?: continue
+            if (ref !in assignedRefs && inUnsorted.add(ref)) {
+                val entry = JSONObject()
+                    .put("ref", ref)
+                    .put("title", f.nameWithoutExtension.take(200))
+                val sz = f.length()
+                if (sz > 0L) entry.put("size", sz)
+                kept.put(entry)
+                changed = true
+            }
+        }
+
+        if (!changed && unsortedManifest != null) return false
+        if (unsortedManifest == null && kept.length() == 0) return false
+        m.put("songs", kept)
+        return save(m, overwrite = unsortedManifest != null)
     }
 }

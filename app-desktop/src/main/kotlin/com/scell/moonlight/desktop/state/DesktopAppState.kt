@@ -880,6 +880,7 @@ class DesktopAppState(
         val ok = songLibrary.deleteByName(name)
         if (ok) {
             refreshPlaylistsOnly()
+            rescanLibrary()
             if (_route.value is DesktopRoute.PlaylistDetail) navigate(DesktopRoute.Library)
         }
         return ok
@@ -903,6 +904,13 @@ class DesktopAppState(
     fun removeSongFromPlaylist(playlistName: String, ref: String) {
         scope.launch(Dispatchers.IO) {
             if (songLibrary.removeSong(playlistName, ref)) {
+                val track = _tracks.value.firstOrNull { it.ref == ref }
+                val f = track?.let { File(it.id) }
+                songLibrary.ensureUnsortedStateForRef(
+                    ref = ref,
+                    title = track?.title ?: File(ref).nameWithoutExtension,
+                    size = if (f != null && f.isFile) f.length() else 0L,
+                )
                 withContext(Dispatchers.Main) {
                     refreshPlaylistsOnly()
                     rescanLibrary()

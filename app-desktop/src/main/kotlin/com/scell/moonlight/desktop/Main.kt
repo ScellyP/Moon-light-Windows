@@ -490,6 +490,8 @@ fun WindowScope.MoonlightDesktopApp(
                             DesktopRoute.Library -> LibraryScreen(
                                 tracks = tracks,
                                 playlists = playlists,
+                                likedTracks = likedTracks,
+                                recentTracks = recentTracks,
                                 onNavigate = appState::navigate,
                                 onPlayIds = appState.controller::play,
                                 onOpenDuplicates = {
@@ -544,14 +546,15 @@ fun WindowScope.MoonlightDesktopApp(
                             }
                             is DesktopRoute.PlaylistDetail -> {
                                 val pl = playlists.firstOrNull { it.id == current.playlistId }
+                                val isBuiltInUnsorted = pl != null && com.scell.moonlight.library.SongLibrary.isUnsortedName(pl.name)
                                 val plTracks = remember(pl, tracks) {
                                     val byRef = tracks.associateBy { it.ref }
                                     pl?.songs?.mapNotNull { byRef[it.ref] }.orEmpty()
                                 }
                                 DetailScreen(
-                                    badge = "Constellation",
+                                    badge = if (isBuiltInUnsorted) "Built-in" else "Constellation",
                                     title = pl?.name ?: "Playlist",
-                                    description = pl?.description ?: "",
+                                    description = if (isBuiltInUnsorted) "Songs not in any other playlist yet." else pl?.description ?: "",
                                     playlist = pl,
                                     playlistCoverKey = pl?.id,
                                     availableTracks = plTracks,
@@ -569,14 +572,14 @@ fun WindowScope.MoonlightDesktopApp(
                                     onCreateAndAddToPlaylist = { name, list ->
                                         if (appState.createPlaylist(name)) appState.addSongsToPlaylist(name, list)
                                     },
-                                    onRemoveFromPlaylist = pl?.let { p -> { ref -> appState.removeSongFromPlaylist(p.name, ref) } },
+                                    onRemoveFromPlaylist = if (isBuiltInUnsorted) null else pl?.let { p -> { ref -> appState.removeSongFromPlaylist(p.name, ref) } },
                                     onReorderPlaylist = pl?.let { p -> { refs -> appState.reorderPlaylist(p.name, refs) } },
-                                    onRenamePlaylist = pl?.let { p -> { newName -> appState.renamePlaylist(p.name, newName) } },
+                                    onRenamePlaylist = if (isBuiltInUnsorted) null else pl?.let { p -> { newName -> appState.renamePlaylist(p.name, newName) } },
                                     onSetPlaylistDescription = pl?.let { p -> { desc -> appState.setPlaylistDescription(p.name, desc) } },
                                     onSetPlaylistCover = pl?.let { p -> { bytes, x, y, sz -> appState.setPlaylistCover(p.id, bytes, x, y, sz) } },
                                     onClearPlaylistCover = pl?.let { p -> { appState.clearPlaylistCover(p.id) } },
                                     onExportMoonlight = pl?.let { p -> { appState.exportMoonlightFile(p.name, p.description, plTracks) } },
-                                    onDeletePlaylist = pl?.let { p -> { appState.deletePlaylist(p.name) } },
+                                    onDeletePlaylist = if (isBuiltInUnsorted) null else pl?.let { p -> { appState.deletePlaylist(p.name) } },
                                     onSaveTrackEdit = appState::saveTrackEdit,
                                     onResetTrackEdit = appState::resetTrackEdit,
                                     onTrimMp3 = appState::trimMp3,
