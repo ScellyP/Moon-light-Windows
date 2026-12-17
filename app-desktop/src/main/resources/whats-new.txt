@@ -2,6 +2,7 @@
 
 What's new since the previous version:
 
+- **LAN Sync now syncs playlist JSONs only**: local sync shares and syncs `playlists/*.json` files and playlist deletions (`.deleted` tombstones) over pinned HTTPS instead of hashing/transferring audio files, covers, or overwriting other metadata.
 - **LAN Sync pairing no longer lags**: the pairing QR is drawn as one cached shape instead of ~24,000 rectangles per frame, the countdown now ticks correctly, and background polling during pairing was removed.
 - **Pairing uses the right network address**: virtual adapters (VMware, WSL, Hyper-V, VPN) are skipped and your default LAN address is listed first, so the phone can actually reach this PC. mDNS now advertises on that same address.
 - **YouTube Music playback**: streams are read ahead on a background thread using 1 MB range requests, which fixes the stutter/pause every second and makes the seek bar work.
