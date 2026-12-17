@@ -1,9 +1,14 @@
 package com.scell.moonlight.desktop.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.PointerMatcher
 import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -226,11 +232,11 @@ fun DetailScreen(
 
     val scrollOffset by remember {
         derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 300f else listState.firstVisibleItemScrollOffset.toFloat()
+            if (listState.firstVisibleItemIndex > 0) 240f else listState.firstVisibleItemScrollOffset.toFloat()
         }
     }
-    val toolbarAlpha = (scrollOffset / 200f).coerceIn(0f, 1f)
-    val heroArtSize = (184f - (scrollOffset / 3f)).coerceIn(96f, 184f).dp
+    val toolbarAlpha by animateFloatAsState((scrollOffset / 180f).coerceIn(0f, 1f), tween(120))
+    val heroArtSize = 168.dp
 
     val canReorder = playlist != null &&
         playlist.source == PlaylistSource.USER &&
@@ -319,6 +325,7 @@ fun DetailScreen(
                 }
             }
 
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -493,10 +500,13 @@ fun DetailScreen(
                                                     }
                                                     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
                                                         val f = chooser.selectedFile
-                                                        try {
-                                                            pendingCropBytes = f.readBytes()
-                                                        } catch (_: Exception) {
-                                                        }
+                                                        Thread {
+                                                            try {
+                                                                val bytes = f.readBytes()
+                                                                SwingUtilities.invokeLater { pendingCropBytes = bytes }
+                                                            } catch (_: Exception) {
+                                                            }
+                                                        }.start()
                                                     }
                                                 }
                                             },
@@ -547,7 +557,7 @@ fun DetailScreen(
                 } else {
                     itemsIndexed(filteredRows, key = { idx, item ->
                         when (item) {
-                            is DetailRowItem.Available -> item.track.id
+                            is DetailRowItem.Available -> "av-$idx-${item.track.id}"
                             is DetailRowItem.Missing -> "missing-$idx-${item.ref}"
                         }
                     }) { idx, row ->
@@ -574,20 +584,22 @@ fun DetailScreen(
                                 val cover = rememberTrackCover(track.id)
                                 val rowInteraction = remember { MutableInteractionSource() }
                                 val rowHovered by rowInteraction.collectIsHoveredAsState()
+                                val rowBg by animateColorAsState(
+                                    when {
+                                        checked -> tint.accent.copy(alpha = 0.16f)
+                                        active -> tint.hoverBg
+                                        rowHovered -> tint.hoverBg.copy(alpha = 0.55f)
+                                        else -> Color.Transparent
+                                    },
+                                    tween(120),
+                                )
                                 var rowMenuOpen by remember { mutableStateOf(false) }
 
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(
-                                            when {
-                                                checked -> tint.accent.copy(alpha = 0.16f)
-                                                active -> tint.hoverBg
-                                                rowHovered -> tint.hoverBg.copy(alpha = 0.55f)
-                                                else -> Color.Transparent
-                                            },
-                                        )
+                                        .background(rowBg)
                                         .hoverable(rowInteraction)
                                         .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary)) {
                                             rowMenuOpen = true
@@ -774,6 +786,11 @@ fun DetailScreen(
                         }
                     }
                 }
+            }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 3.dp, bottom = 6.dp),
+            )
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.scell.moonlight.desktop.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -251,8 +253,8 @@ fun WindowScope.CustomTitleBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Surface(
-                        color = Color(0xFF141720),
-                        border = BorderStroke(1.dp, Color(0x28DCE6F7)),
+                        color = tint.cardBg,
+                        border = BorderStroke(1.dp, tint.hoverBg),
                         shape = CircleShape,
                         modifier = Modifier
                             .height(30.dp)
@@ -268,7 +270,7 @@ fun WindowScope.CustomTitleBar(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(13.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color(0xFFDCE4F2),
+                                    color = tint.text,
                                 )
                             } else {
                                 MoonPhaseIcon(
@@ -278,7 +280,7 @@ fun WindowScope.CustomTitleBar(
                             }
                             Text(
                                 text = if (scanning) "Scanning..." else moonPhase.name,
-                                color = Color(0xFFDCE4F2),
+                                color = tint.text,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                             )
@@ -300,8 +302,8 @@ fun WindowScope.CustomTitleBar(
                             else -> "Sync Off"
                         }
                         Surface(
-                            color = Color(0xFF141720),
-                            border = BorderStroke(1.dp, Color(0x28DCE6F7)),
+                            color = tint.cardBg,
+                            border = BorderStroke(1.dp, tint.hoverBg),
                             shape = CircleShape,
                             modifier = Modifier
                                 .height(30.dp)
@@ -321,7 +323,7 @@ fun WindowScope.CustomTitleBar(
                                 )
                                 Text(
                                     text = label,
-                                    color = Color(0xFFDCE4F2),
+                                    color = tint.text,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                 )
@@ -374,8 +376,8 @@ fun WindowScope.CustomTitleBar(
             val loose = constraints.copy(minWidth = 0, minHeight = 0)
             val leftPlaceable = measurables[0].measure(loose)
             val rightPlaceable = measurables[2].measure(loose)
-            val gap = 16.dp.roundToPx()
-            val maxCenterAvail = (w - leftPlaceable.width - rightPlaceable.width - gap * 2).coerceAtLeast(180)
+            val gap = 12.dp.roundToPx()
+            val maxCenterAvail = (w - leftPlaceable.width - rightPlaceable.width - gap * 2).coerceAtLeast(80)
             val desiredSearchW = minOf(440.dp.roundToPx(), maxCenterAvail)
             val searchPlaceable = measurables[1].measure(
                 Constraints.fixedWidth(desiredSearchW).copy(minHeight = 0, maxHeight = h),
@@ -403,12 +405,14 @@ private fun CaptionButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val bgColor by animateColorAsState(if (hovered) hoverColor else Color.Transparent, tween(140))
+    val fgColor by animateColorAsState(if (hovered) hoverIconTint else iconTint, tween(140))
     Box(
         modifier = Modifier
             .width(42.dp)
             .height(36.dp)
             .clip(RoundedCornerShape(4.dp))
-            .background(if (hovered) hoverColor else Color.Transparent)
+            .background(bgColor)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -416,7 +420,7 @@ private fun CaptionButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (hovered) hoverIconTint else iconTint,
+            tint = fgColor,
             modifier = Modifier.size(16.dp),
         )
     }
@@ -431,6 +435,15 @@ fun MoonPhaseIcon(
     fraction: Double,
     modifier: Modifier = Modifier,
 ) {
+    val litNormalizedPath = remember(fraction) {
+        val svg = MoonPhase.litPath(fraction, 50.0, 50.0, 48.0)
+        if (svg.isBlank()) null
+        else try {
+            PathParser().parsePathString(svg).toPath()
+        } catch (_: Throwable) {
+            null
+        }
+    }
     Canvas(modifier = modifier) {
         val cx = size.width / 2f
         val cy = size.height / 2f
@@ -440,16 +453,15 @@ fun MoonPhaseIcon(
             radius = r,
             center = Offset(cx, cy),
         )
-        val svg = MoonPhase.litPath(fraction, cx.toDouble(), cy.toDouble(), r.toDouble())
-        if (svg.isNotBlank()) {
-            val composePath = try {
-                PathParser().parsePathString(svg).toPath()
-            } catch (_: Throwable) {
-                null
-            }
-            if (composePath != null) {
-                drawPath(path = composePath, color = Color(0xFFF3F6FC))
-            }
+        if (litNormalizedPath != null) {
+            val scale = r / 48f
+            val tx = cx - 50f * scale
+            val ty = cy - 50f * scale
+            drawContext.canvas.save()
+            drawContext.canvas.translate(tx, ty)
+            drawContext.canvas.scale(scale, scale)
+            drawPath(path = litNormalizedPath, color = Color(0xFFF3F6FC))
+            drawContext.canvas.restore()
         }
         drawCircle(
             color = Color(0x55DCE6F7),

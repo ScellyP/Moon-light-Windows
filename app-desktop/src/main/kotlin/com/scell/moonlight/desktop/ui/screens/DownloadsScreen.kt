@@ -1,6 +1,9 @@
 package com.scell.moonlight.desktop.ui.screens
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
@@ -96,10 +100,19 @@ fun DownloadsScreen(
     var splitChapters by remember { mutableStateOf(false) }
     var spotifyInput by remember { mutableStateOf("") }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    val listState = rememberLazyListState()
+    Box(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item("controls") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
         Text("Downloads & Imports", color = tint.text, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
 
         // Toolchain status card
@@ -342,16 +355,13 @@ fun DownloadsScreen(
         }
 
         if (jobs.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
                 Text("No downloads in queue.", color = tint.muted, fontSize = 13.sp)
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
-            ) {
-                items(jobs, key = { it.id }) { job ->
+        }
+        }
+        }
+        itemsIndexed(jobs, key = { idx, job -> "job-$idx-${job.id}" }) { _, job ->
                     Surface(color = tint.cardBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -413,7 +423,10 @@ fun DownloadsScreen(
                         }
                     }
                 }
-            }
-        }
+    }
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(listState),
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 3.dp, top = 6.dp, bottom = 6.dp),
+    )
     }
 }

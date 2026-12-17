@@ -66,9 +66,9 @@ fun EditTrackDialog(
     onDismiss: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
-    var title by remember { mutableStateOf(track.title) }
-    var artist by remember { mutableStateOf(track.artist) }
-    var album by remember { mutableStateOf(track.album) }
+    var title by remember(track.id) { mutableStateOf(track.title) }
+    var artist by remember(track.id) { mutableStateOf(track.artist) }
+    var album by remember(track.id) { mutableStateOf(track.album) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -106,9 +106,9 @@ fun TrimMp3Dialog(
 ) {
     val tint = LocalDesktopTint.current
     val durMs = (track.durationSec * 1000.0).roundToInt().toLong()
-    var startText by remember { mutableStateOf("0:00") }
-    var endText by remember { mutableStateOf(Mp3Trim.formatTime(durMs)) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var startText by remember(track.id) { mutableStateOf("0:00") }
+    var endText by remember(track.id) { mutableStateOf(Mp3Trim.formatTime(durMs)) }
+    var errorText by remember(track.id) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

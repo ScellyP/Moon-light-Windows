@@ -3,6 +3,7 @@ package com.scell.moonlight.desktop.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -165,7 +168,7 @@ fun SettingsView(
 
     val tracksByRef = remember(tracks) { tracks.associateBy { it.ref } }
 
-    var selectedPlaylistId by remember(playlists) {
+    var selectedPlaylistId by remember {
         mutableStateOf(
             playlists.firstOrNull { it.songs.isNotEmpty() }?.id ?: playlists.firstOrNull()?.id,
         )
@@ -182,10 +185,12 @@ fun SettingsView(
         return keywords.any { it.contains(q, ignoreCase = true) }
     }
 
+    val scrollState = rememberScrollState()
+    Box(modifier = Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 28.dp, vertical = 24.dp),
     ) {
         Column(
@@ -1145,6 +1150,11 @@ fun SettingsView(
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(scrollState),
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 3.dp, top = 6.dp, bottom = 6.dp),
+    )
     }
 
     if (showColorWheel) {

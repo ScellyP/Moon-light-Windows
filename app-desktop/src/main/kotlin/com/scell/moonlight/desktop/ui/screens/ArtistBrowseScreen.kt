@@ -56,6 +56,7 @@ import com.scell.moonlight.desktop.state.rememberRemoteCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import com.scell.moonlight.network.YtMusicBrowse
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -86,15 +87,17 @@ fun ArtistBrowseScreen(
     var selectedVideoIds by remember(artistId) { mutableStateOf<Set<String>>(emptySet()) }
     var multiSelect by remember(artistId) { mutableStateOf(false) }
     var playlistTargetName by remember(artistId) { mutableStateOf("") }
+    var sectionJob by remember(artistId) { mutableStateOf<Job?>(null) }
 
     fun openSection(sec: YtMusicBrowse.Section) {
+        sectionJob?.cancel()
         selectedSection = sec
         loadingTracks = true
         tracks = emptyList()
         albums = emptyList()
         continuation = null
         selectedVideoIds = emptySet()
-        scope.launch {
+        sectionJob = scope.launch {
             val page = loadSectionTracks(sec.id, null, sec.params)
             tracks = page.tracks
             albums = page.albums
@@ -166,7 +169,7 @@ fun ArtistBrowseScreen(
 
         if (sections.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(sections, key = { "${it.id}-${it.title}" }) { sec ->
+                itemsIndexed(sections, key = { idx, it -> "sec-$idx-${it.id}-${it.title}" }) { _, sec ->
                     FilterChip(
                         selected = selectedSection?.id == sec.id && selectedSection?.title == sec.title,
                         onClick = { openSection(sec) },
@@ -228,7 +231,7 @@ fun ArtistBrowseScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Releases & Albums", color = tint.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(albums, key = { it.id }) { al ->
+                            itemsIndexed(albums, key = { idx, al -> "al-$idx-${al.id}" }) { _, al ->
                                 val bmp = rememberRemoteCover(al.coverUrl)
                                 Surface(
                                     color = tint.cardBg,

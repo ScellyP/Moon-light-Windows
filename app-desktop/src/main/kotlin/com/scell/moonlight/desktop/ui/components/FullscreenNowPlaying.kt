@@ -1,21 +1,32 @@
 package com.scell.moonlight.desktop.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CloseFullscreen
@@ -77,15 +88,18 @@ fun FullscreenNowPlaying(
     val shownFraction = if (scrubbing) scrubFraction else liveFraction
     val shownPosMs = if (scrubbing) (scrubFraction * durMs).toLong() else playback.positionMs
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             .background(
                 Brush.verticalGradient(
                     colors = listOf(tint.headerWash, tint.panelBg, tint.frameBg),
                 ),
             ),
     ) {
+        val compact = maxHeight < 620.dp
+        val artSide = if (compact) 210.dp else 300.dp
         Starfield(settings = settings)
 
         IconButton(
@@ -99,13 +113,16 @@ fun FullscreenNowPlaying(
             modifier = Modifier
                 .align(Alignment.Center)
                 .widthIn(max = 560.dp)
-                .padding(32.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 32.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(320.dp)
+                    .sizeIn(maxWidth = artSide, maxHeight = artSide)
+                    .size(artSide)
+                    .aspectRatio(1f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(tint.cardBg),
                 contentAlignment = Alignment.Center,
@@ -186,11 +203,16 @@ fun FullscreenNowPlaying(
                 IconButton(onClick = onPrevious) {
                     Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = tint.text, modifier = Modifier.size(34.dp))
                 }
+                val playInteraction = remember { MutableInteractionSource() }
+                val playHovered by playInteraction.collectIsHoveredAsState()
+                val playScale by animateFloatAsState(if (playHovered) 1.07f else 1f, tween(130))
                 Box(
                     modifier = Modifier
                         .size(56.dp)
+                        .graphicsLayer(scaleX = playScale, scaleY = playScale)
                         .clip(CircleShape)
                         .background(tint.text)
+                        .hoverable(playInteraction)
                         .clickable(onClick = onTogglePlay),
                     contentAlignment = Alignment.Center,
                 ) {

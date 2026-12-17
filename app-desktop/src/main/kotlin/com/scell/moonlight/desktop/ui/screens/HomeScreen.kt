@@ -1,7 +1,10 @@
 package com.scell.moonlight.desktop.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -116,7 +122,10 @@ fun HomeScreen(
     val unsortedIds = remember(unsortedPl, tracksByRef) { unsortedPl?.songs?.mapNotNull { tracksByRef[it.ref]?.id }.orEmpty() }
     val artists = remember(searchIndex) { searchIndex.allArtists() }
 
+    val listState = rememberLazyListState()
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -423,10 +432,10 @@ fun HomeScreen(
         }
 
         // YouTube Music Home Shelves (when online/cookies loaded)
-        items(ytmHomeShelves, key = { "ytm-${it.title}" }) { shelf ->
+        itemsIndexed(ytmHomeShelves, key = { si, s -> "ytm-$si-${s.title}" }) { si, shelf ->
             ShelfSection(title = shelf.title) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(shelf.tracks, key = { "${shelf.title}-${it.videoId}" }) { yt ->
+                    itemsIndexed(shelf.tracks, key = { ti, yt -> "yt-$si-$ti-${yt.videoId}" }) { _, yt ->
                         val cover = rememberRemoteCover(yt.coverUrl)
                         SpotifyShelfCard(
                             title = yt.title,
@@ -441,6 +450,11 @@ fun HomeScreen(
                 }
             }
         }
+    }
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(listState),
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 3.dp, top = 6.dp, bottom = 6.dp),
+    )
     }
 }
 
@@ -475,12 +489,13 @@ private fun QuickAccessTile(
     val btnHovered by btnInteraction.collectIsHoveredAsState()
     val playAlpha by animateFloatAsState(if (cardHovered && canPlay) 1f else 0f, tween(220))
     val playScale by animateFloatAsState(if (btnHovered) 1.1f else 1f, tween(150))
+    val tileBg by animateColorAsState(if (cardHovered) tint.hoverBg else tint.cardBg, tween(140))
 
     Row(
         modifier = modifier
             .height(58.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(if (cardHovered) tint.hoverBg else tint.cardBg)
+            .background(tileBg)
             .hoverable(cardInteraction)
             .clickable(onClick = onOpen),
         verticalAlignment = Alignment.CenterVertically,
@@ -541,12 +556,13 @@ fun SpotifyShelfCard(
 
     val playAlpha by animateFloatAsState(if (cardHovered && canPlay) 1f else 0f, tween(250))
     val playScale by animateFloatAsState(if (btnHovered) 1.12f else 1f, tween(150))
+    val cardBg by animateColorAsState(if (cardHovered) tint.hoverBg else tint.cardBg, tween(150))
 
     Column(
         modifier = Modifier
             .width(184.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (cardHovered) tint.hoverBg else tint.cardBg)
+            .background(cardBg)
             .hoverable(cardInteraction)
             .clickable(onClick = onOpen)
             .padding(12.dp),

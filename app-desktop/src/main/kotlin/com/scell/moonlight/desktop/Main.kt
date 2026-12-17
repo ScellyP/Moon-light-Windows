@@ -1,6 +1,14 @@
 package com.scell.moonlight.desktop
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -269,6 +277,8 @@ fun WindowScope.MoonlightDesktopApp(
     val likedTracks = remember(tracksByRef, likedRefs) { likedRefs.mapNotNull { tracksByRef[it] } }
     val recentTracks = remember(tracksByRef, recentRefs) { recentRefs.mapNotNull { tracksByRef[it] } }
 
+    val anyModalOpen = showCredits || pendingCrash != null || showWelcome || showWhatsNew || (updateRelease != null && route != DesktopRoute.Settings)
+
     val frameModifier = Modifier
         .fillMaxSize()
         .background(tint.frameBg)
@@ -313,7 +323,7 @@ fun WindowScope.MoonlightDesktopApp(
             }
         }
         .onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown || textFocusTracker.isFocused) return@onKeyEvent false
+            if (event.type != KeyEventType.KeyDown || textFocusTracker.isFocused || anyModalOpen) return@onKeyEvent false
             when {
                 route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.DirectionDown -> {
                     sendSearchNav(SearchNavAction.STEP_DOWN); true
@@ -451,9 +461,11 @@ fun WindowScope.MoonlightDesktopApp(
                                 ),
                             ),
                     ) {
-                    Starfield(settings = settings)
+                    if (!fullscreen) {
+                        Starfield(settings = settings)
+                    }
 
-                    Crossfade(targetState = route) { current ->
+                    Crossfade(targetState = route, animationSpec = tween(180)) { current ->
                         when (current) {
                             DesktopRoute.Home -> HomeScreen(
                                 userName = settings.userName,
@@ -729,51 +741,47 @@ fun WindowScope.MoonlightDesktopApp(
                         }
                     }
 
-                    bannerMessage?.let { msg ->
-                        Surface(
-                            color = tint.cardBg,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(msg, color = tint.text, fontSize = 13.sp)
-                                TextButton(onClick = { appState.showBanner(null) }) {
-                                    Text("Dismiss", color = tint.accent, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
+                    BannerToast(
+                        message = bannerMessage,
+                        cardBg = tint.cardBg,
+                        textColor = tint.text,
+                        accentColor = tint.accent,
+                        onDismiss = { appState.showBanner(null) },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                    )
                 }
 
-                    if (showRightPanel) {
-                        PaneResizeHandle(
-                            enabled = true,
-                            onDragDeltaPx = { dx ->
-                                val deltaDp = (dx / density.density).dp
-                                val cap = maxRightWidth.coerceAtMost(540.dp)
-                                rightPanelWidth = (rightPanelWidth.coerceIn(240.dp, cap) - deltaDp)
-                                    .coerceIn(240.dp, cap)
-                            },
-                        )
+                    AnimatedVisibility(
+                        visible = showRightPanel,
+                        enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),
+                        exit = fadeOut(tween(150)) + shrinkHorizontally(tween(180)),
+                    ) {
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            PaneResizeHandle(
+                                enabled = true,
+                                onDragDeltaPx = { dx ->
+                                    val deltaDp = (dx / density.density).dp
+                                    val cap = maxRightWidth.coerceAtMost(540.dp)
+                                    rightPanelWidth = (rightPanelWidth.coerceIn(240.dp, cap) - deltaDp)
+                                        .coerceIn(240.dp, cap)
+                                },
+                            )
 
-                        RightPanel(
-                            tab = rightPanelTab,
-                            panelWidth = clampedRightWidth,
-                            playback = playback,
-                            liked = playback.currentTrack?.let(appState::isLiked) == true,
-                            resolveTrack = appState.controller::trackById,
-                            onSelectTab = { appState.toggleRightPanel(it) },
-                            onClosePanel = { appState.toggleRightPanel(null) },
-                            onToggleLike = { playback.currentTrack?.let(appState::toggleLike) },
-                            onCycleLoop = appState.controller::cycleLoop,
-                            onPlayQueueIndex = appState.controller::playQueueIndex,
-                            onMoveQueueItem = { from, to -> appState.controller.moveInQueue(from, to) },
-                            onRemoveQueueItem = { id -> appState.controller.removeFromQueue(id) },
-                        )
+                            RightPanel(
+                                tab = rightPanelTab,
+                                panelWidth = clampedRightWidth,
+                                playback = playback,
+                                liked = playback.currentTrack?.let(appState::isLiked) == true,
+                                resolveTrack = appState.controller::trackById,
+                                onSelectTab = { appState.toggleRightPanel(it) },
+                                onClosePanel = { appState.toggleRightPanel(null) },
+                                onToggleLike = { playback.currentTrack?.let(appState::toggleLike) },
+                                onCycleLoop = appState.controller::cycleLoop,
+                                onPlayQueueIndex = appState.controller::playQueueIndex,
+                                onMoveQueueItem = { from, to -> appState.controller.moveInQueue(from, to) },
+                                onRemoveQueueItem = { id -> appState.controller.removeFromQueue(id) },
+                            )
+                        }
                     }
                 }
             }
@@ -801,7 +809,11 @@ fun WindowScope.MoonlightDesktopApp(
             )
         }
 
-        if (fullscreen) {
+        AnimatedVisibility(
+            visible = fullscreen,
+            enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 6 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 6 },
+        ) {
             FullscreenNowPlaying(
                 playback = playback,
                 settings = settings,
@@ -874,6 +886,39 @@ fun WindowScope.MoonlightDesktopApp(
             )
         }
     }
+    }
+}
+
+@Composable
+private fun BannerToast(
+    message: String?,
+    cardBg: Color,
+    textColor: Color,
+    accentColor: Color,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        AnimatedVisibility(
+            visible = message != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
+        ) {
+            message?.let { msg ->
+                Surface(color = cardBg, shape = RoundedCornerShape(8.dp)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(msg, color = textColor, fontSize = 13.sp)
+                        TextButton(onClick = onDismiss) {
+                            Text("Dismiss", color = accentColor, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

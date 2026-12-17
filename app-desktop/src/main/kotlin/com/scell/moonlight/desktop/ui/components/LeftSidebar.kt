@@ -1,8 +1,16 @@
 package com.scell.moonlight.desktop.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,10 +82,21 @@ fun LeftSidebar(
     val tint = LocalDesktopTint.current
     var showCreateDialog by remember { mutableStateOf(false) }
     val tracksByRef = remember(tracks) { tracks.associateBy { it.ref } }
+    val widthAnim = remember { Animatable(if (collapsed) 72.dp else expandedWidth, Dp.VectorConverter) }
+    var lastCollapsed by remember { mutableStateOf(collapsed) }
+    LaunchedEffect(collapsed, expandedWidth) {
+        val target = if (collapsed) 72.dp else expandedWidth
+        if (collapsed != lastCollapsed) {
+            lastCollapsed = collapsed
+            widthAnim.animateTo(target, tween(200))
+        } else {
+            widthAnim.snapTo(target)
+        }
+    }
 
     Column(
         modifier = Modifier
-            .width(if (collapsed) 72.dp else expandedWidth)
+            .width(widthAnim.value)
             .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
             .background(tint.panelBg)
@@ -238,11 +257,23 @@ private fun SidebarNavButton(
     onClick: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bgColor by animateColorAsState(
+        when {
+            selected -> tint.hoverBg
+            hovered -> tint.hoverBg.copy(alpha = 0.55f)
+            else -> Color.Transparent
+        },
+        tween(140),
+    )
+    val fgColor by animateColorAsState(if (selected || hovered) tint.text else tint.muted, tween(140))
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) tint.hoverBg else Color.Transparent)
+            .background(bgColor)
+            .hoverable(interaction)
             .clickable(onClick = onClick)
             .padding(horizontal = if (collapsed) 0.dp else 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -251,14 +282,14 @@ private fun SidebarNavButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) tint.text else tint.muted,
+            tint = fgColor,
             modifier = Modifier.size(20.dp),
         )
         if (!collapsed) {
             Spacer(Modifier.width(12.dp))
             Text(
                 text = label,
-                color = if (selected) tint.text else tint.muted,
+                color = fgColor,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 fontSize = 14.sp,
                 maxLines = 1,
@@ -280,11 +311,22 @@ private fun PlaylistRowItem(
     onClick: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bgColor by animateColorAsState(
+        when {
+            selected -> tint.hoverBg
+            hovered -> tint.hoverBg.copy(alpha = 0.55f)
+            else -> Color.Transparent
+        },
+        tween(140),
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) tint.hoverBg else Color.Transparent)
+            .background(bgColor)
+            .hoverable(interaction)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -260,8 +261,8 @@ fun PodcastsScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
-                items(ch.episodes, key = { it.videoId }) { ep ->
-                    val downloaded = ep.path.isNotBlank() && File(ep.path).isFile
+                itemsIndexed(ch.episodes, key = { idx, ep -> "ep-$idx-${ep.videoId}" }) { _, ep ->
+                    val downloaded = remember(ep.path) { ep.path.isNotBlank() && File(ep.path).isFile }
                     val listened = ep.finished || ep.videoId in ch.listened
                     Surface(color = tint.cardBg.copy(alpha = 0.78f), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(

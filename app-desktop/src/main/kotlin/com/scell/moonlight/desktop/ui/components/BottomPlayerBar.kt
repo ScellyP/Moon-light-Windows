@@ -1,5 +1,7 @@
 package com.scell.moonlight.desktop.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -57,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -106,10 +109,22 @@ fun BottomPlayerBar(
 
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     val durMs = playback.durationMs.coerceAtLeast(1L)
+    if (pendingSeekTargetMs != null && kotlin.math.abs(playback.positionMs - pendingSeekTargetMs!!) < 1500L) {
+        pendingSeekTargetMs = null
+    }
     val liveFraction = (playback.positionMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-    val shownFraction = if (scrubbing) scrubFraction else liveFraction
-    val shownPosMs = if (scrubbing) (scrubFraction * durMs).toLong() else playback.positionMs
+    val shownFraction = when {
+        scrubbing -> scrubFraction
+        pendingSeekTargetMs != null -> (pendingSeekTargetMs!!.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+        else -> liveFraction
+    }
+    val shownPosMs = when {
+        scrubbing -> (scrubFraction * durMs).toLong()
+        pendingSeekTargetMs != null -> pendingSeekTargetMs!!
+        else -> playback.positionMs
+    }
 
     var sleepMenuOpen by remember { mutableStateOf(false) }
 
@@ -271,11 +286,16 @@ fun BottomPlayerBar(
                         modifier = Modifier.size(22.dp),
                     )
                 }
+                val playInteraction = remember { MutableInteractionSource() }
+                val playHovered by playInteraction.collectIsHoveredAsState()
+                val playScale by animateFloatAsState(if (canControl && playHovered) 1.07f else 1f, tween(130))
                 Box(
                     modifier = Modifier
                         .size(36.dp)
+                        .graphicsLayer(scaleX = playScale, scaleY = playScale)
                         .clip(CircleShape)
                         .background(if (canControl) tint.text else tint.hoverBg)
+                        .hoverable(playInteraction)
                         .clickable(enabled = canControl, onClick = onTogglePlay),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -346,8 +366,10 @@ fun BottomPlayerBar(
                             scrubFraction = it
                         },
                         onValueChangeFinished = {
+                            val targetMs = (scrubFraction * durMs).toLong()
+                            pendingSeekTargetMs = targetMs
                             scrubbing = false
-                            onSeekTo((scrubFraction * durMs).toLong())
+                            onSeekTo(targetMs)
                         },
                         modifier = Modifier.fillMaxWidth().height(18.dp),
                     )
@@ -510,6 +532,8 @@ internal fun SpotifyTrackSlider(
     var dragging by remember { mutableStateOf(false) }
     val clamped = value.coerceIn(0f, 1f)
     val showThumb = enabled && (alwaysShowThumb || hovered || dragging)
+    val thumbScale by animateFloatAsState(if (showThumb) 1f else 0f, tween(150))
+    val barThicknessDp by animateFloatAsState(if (hovered || dragging) 5f else 4f, tween(150))
 
     Box(
         modifier = modifier
@@ -553,10 +577,10 @@ internal fun SpotifyTrackSlider(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize().alpha(if (enabled) 1f else 0.45f)) {
-            val trackH = 4.dp.toPx()
+            val trackH = barThicknessDp.dp.toPx()
             val radius = CornerRadius(trackH / 2f, trackH / 2f)
             val cy = size.height / 2f
-            val thumbR = if (showThumb) 5.5.dp.toPx() else 0f
+            val thumbR = 5.5.dp.toPx() * thumbScale
             val pad = 6.dp.toPx()
             val trackW = (size.width - pad * 2).coerceAtLeast(1f)
 
@@ -575,7 +599,7 @@ internal fun SpotifyTrackSlider(
                     cornerRadius = radius,
                 )
             }
-            if (showThumb) {
+            if (thumbR > 0.25f) {
                 drawCircle(
                     color = thumbColor,
                     radius = thumbR,

@@ -361,7 +361,7 @@ fun SearchScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Artists", color = tint.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(artists, key = { it.id }) { artist ->
+                                itemsIndexed(artists, key = { idx, a -> "ytm-ar-$idx-${a.id}" }) { _, artist ->
                                     val avatar = rememberRemoteCover(artist.avatarUrl)
                                     Surface(
                                         color = tint.cardBg,
@@ -398,7 +398,7 @@ fun SearchScreen(
                     item("ytm-songs-hdr") {
                         Text("Songs", color = tint.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
-                    itemsIndexed(ytmTracks, key = { _, t -> t.videoId }) { idx, ytTrack ->
+                    itemsIndexed(ytmTracks, key = { idx, t -> "ytm-tr-$idx-${t.videoId}" }) { idx, ytTrack ->
                         val cover = rememberRemoteCover(ytTrack.coverUrl)
                         val isSelected = idx == selectedTrackIdx
                         Surface(
@@ -550,7 +550,7 @@ fun SearchScreen(
                     item("hdr-songs") {
                         Text("Songs", color = tint.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
-                    itemsIndexed(visibleSongs, key = { _, it -> it.track.id }) { idx, hit ->
+                    itemsIndexed(visibleSongs, key = { idx, it -> "song-$idx-${it.track.id}" }) { idx, hit ->
                         val t = hit.track
                         val cover = rememberTrackCover(t.id)
                         val isSelected = idx == selectedSongIdx
