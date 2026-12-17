@@ -111,7 +111,7 @@ class LanSyncServer(
                     }
                     when (val res = authStore.completePairing(req, certMaterial.certSha256)) {
                         is SyncAuthStore.PairResult.Success -> {
-                            onSyncActivity("Paired with ${res.device.deviceName}")
+                            onSyncActivity("Connected to ${res.device.deviceName}")
                             call.respond(HttpStatusCode.OK, res.response)
                         }
                         is SyncAuthStore.PairResult.Failure -> {
@@ -127,7 +127,7 @@ class LanSyncServer(
                         val manifest = withContext(Dispatchers.IO) {
                             manifestBuilder.build(authStore.getOrCreateIdentity())
                         }
-                        onSyncActivity("Shared ${manifest.playlists.size} playlist(s) with ${peer.deviceName}")
+                        onSyncActivity("Checked playlists with ${peer.deviceName}")
                         call.respond(HttpStatusCode.OK, manifest)
                     } finally {
                         activeConnections.decrementAndGet()
@@ -141,7 +141,7 @@ class LanSyncServer(
                         val manifest = withContext(Dispatchers.IO) {
                             manifestBuilder.build(authStore.getOrCreateIdentity())
                         }
-                        onSyncActivity("Shared ${manifest.playlists.size} playlist(s) with ${peer.deviceName}")
+                        onSyncActivity("Checked playlists with ${peer.deviceName}")
                         call.respond(
                             HttpStatusCode.OK,
                             PlaylistsResponse(
@@ -190,7 +190,7 @@ class LanSyncServer(
                             onSuccess = { entry ->
                                 authStore.markSynced(peer.deviceId)
                                 onLibraryChanged()
-                                onSyncActivity("Received playlist ${entry.id}.json from ${peer.deviceName}")
+                                onSyncActivity("Received playlist ${entry.name.ifBlank { entry.id }} from ${peer.deviceName}")
                                 call.respond(HttpStatusCode.OK, entry)
                             },
                             onFailure = { err ->
@@ -241,7 +241,7 @@ class LanSyncServer(
                         }
                         onSyncActivity(
                             "Synced playlists with ${peer.deviceName} " +
-                                "(${response.appliedPlaylists} updated, ${response.deletedPlaylists} deleted)",
+                                "(${response.appliedPlaylists} updated, ${response.deletedPlaylists} removed)",
                         )
                         call.respond(HttpStatusCode.OK, response)
                     } finally {
@@ -259,7 +259,7 @@ class LanSyncServer(
                             authStore.markSynced(peer.deviceId)
                             manifest
                         }
-                        onSyncActivity("Completed playlist sync with ${peer.deviceName}")
+                        onSyncActivity("Finished syncing playlists with ${peer.deviceName}")
                         call.respond(HttpStatusCode.OK, mapOf("savedAtMs" to current.generatedAtMs))
                     } finally {
                         activeConnections.decrementAndGet()

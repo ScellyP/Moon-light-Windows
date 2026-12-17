@@ -910,16 +910,15 @@ fun SettingsView(
                 }
             }
 
-            // LAN Sync (TLS 1.3 + mDNS)
-            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "tls", "playlist", "json")) {
-                SettingsSection("LAN Sync (Android ↔ PC)") {
+            // Phone Sync
+            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "playlist", "connect")) {
+                SettingsSection("Phone Sync (Android ↔ PC)") {
                     SettingSwitchRow(
-                        title = "Enable LAN Sync server",
+                        title = "Allow phone sync over Wi-Fi",
                         subtitle = if (syncStatus.running) {
-                            val hosts = syncStatus.hostAddresses.joinToString(", ").ifBlank { "127.0.0.1" }
-                            "HTTPS/TLS playlist JSON sync active on $hosts:${syncStatus.port}" + if (syncStatus.mdnsActive) " (mDNS advertised)" else ""
+                            "Ready on your Wi-Fi — open Moonlight on your phone to sync playlists"
                         } else {
-                            "Encrypted HTTPS + mDNS sync for playlist JSON files (playlists/*.json) over local Wi-Fi"
+                            "Keep your playlists the same on your PC and Android phone over the same Wi-Fi"
                         },
                         checked = settings.lanSyncEnabled,
                         onCheckedChange = onSetLanSyncEnabled,
@@ -928,22 +927,17 @@ fun SettingsView(
                     val pairing = syncStatus.pairingSession
                     SettingRow(
                         title = "This PC (${syncStatus.deviceName.ifBlank { "Moonlight PC" }})",
-                        subtitle = if (syncStatus.certSha256.isNotBlank()) {
-                            "TLS Cert SHA-256: ${syncStatus.certSha256.take(20)}..."
-                        } else {
-                            "Enable LAN Sync or click Pair Phone to generate a pinned TLS certificate"
+                        subtitle = when {
+                            pairing != null -> "Waiting for your phone to scan or enter the code..."
+                            syncStatus.running -> "Ready to connect a phone"
+                            else -> "Click Connect Phone to link your Android phone"
                         },
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (syncStatus.certSha256.isNotBlank()) {
-                                SpotifyPillButton("Copy Cert Hash") {
-                                    clipboard.setText(AnnotatedString(syncStatus.certSha256))
-                                }
-                            }
                             if (pairing == null) {
-                                SpotifyPillButton("Pair Phone", onClick = onStartLanSyncPairing)
+                                SpotifyPillButton("Connect Phone", onClick = onStartLanSyncPairing)
                             } else {
-                                SpotifyPillButton("Cancel Pairing", onClick = onCancelLanSyncPairing)
+                                SpotifyPillButton("Cancel", onClick = onCancelLanSyncPairing)
                             }
                         }
                     }
@@ -1001,25 +995,25 @@ fun SettingsView(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = "Scan QR or enter PIN in Moonlight Android",
+                                        text = "Scan this code in Moonlight on your phone",
                                         color = tint.text,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        text = "PIN: ${pairing.pin}",
+                                        text = "Code: ${pairing.pin}",
                                         color = tint.accent,
                                         fontSize = 24.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = FontFamily.Monospace,
                                     )
                                     Text(
-                                        text = "Expires in ${secsLeft}s • ${syncStatus.hostAddresses.firstOrNull() ?: "127.0.0.1"}:${syncStatus.port}",
+                                        text = "Expires in ${secsLeft}s • Make sure both devices are on the same Wi-Fi",
                                         color = tint.muted,
                                         fontSize = 12.sp,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        SpotifyPillButton("Copy Pairing JSON") {
+                                        SpotifyPillButton("Copy Code") {
                                             clipboard.setText(AnnotatedString(pairing.qrPayloadJson))
                                         }
                                     }
@@ -1030,14 +1024,14 @@ fun SettingsView(
 
                     if (syncStatus.pairedDevices.isEmpty()) {
                         Text(
-                            text = "No paired devices yet. Click Pair Phone to start a 2-minute PIN + QR session.",
+                            text = "No phones connected yet. Click Connect Phone to link your Android phone.",
                             color = tint.muted,
                             fontSize = 12.sp,
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Paired devices (${syncStatus.pairedDevices.size})",
+                                text = "Connected phones (${syncStatus.pairedDevices.size})",
                                 color = tint.text,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1047,13 +1041,13 @@ fun SettingsView(
                                 val syncText = if (dev.lastSyncAtMs > 0L) {
                                     "Last synced ${fmt.format(Date(dev.lastSyncAtMs))}"
                                 } else {
-                                    "Paired, not synced yet"
+                                    "Connected, not synced yet"
                                 }
                                 SettingRow(
-                                    title = "${dev.deviceName} (${dev.platform})",
-                                    subtitle = "$syncText • ID: ${dev.deviceId}",
+                                    title = dev.deviceName,
+                                    subtitle = syncText,
                                 ) {
-                                    SpotifyPillButton("Unpair") { onUnpairLanSyncDevice(dev.deviceId) }
+                                    SpotifyPillButton("Disconnect") { onUnpairLanSyncDevice(dev.deviceId) }
                                 }
                             }
                         }
@@ -1066,6 +1060,24 @@ fun SettingsView(
                             color = if (syncStatus.lastError != null) Color(0xFFEB5757) else tint.muted,
                             fontSize = 12.sp,
                         )
+                    }
+
+                    var showConnectionDetails by remember { mutableStateOf(false) }
+                    if (syncStatus.running) {
+                        Text(
+                            text = if (showConnectionDetails) "Hide Wi-Fi address" else "Having trouble connecting?",
+                            color = tint.muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { showConnectionDetails = !showConnectionDetails },
+                        )
+                        if (showConnectionDetails) {
+                            val hosts = syncStatus.hostAddresses.joinToString(", ").ifBlank { "Unavailable" }
+                            Text(
+                                text = "Wi-Fi address: $hosts (Port ${syncStatus.port})",
+                                color = tint.muted,
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                 }
             }

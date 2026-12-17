@@ -1207,7 +1207,7 @@ class DesktopAppState(
                     val res = lanSyncManager.start()
                     if (res.isFailure) {
                         withContext(Dispatchers.Main) {
-                            showBanner("LAN Sync failed to start: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+                            showBanner("Could not turn on phone sync: ${res.exceptionOrNull()?.message ?: "unknown error"}")
                         }
                     }
                 } else {
@@ -1231,7 +1231,7 @@ class DesktopAppState(
             val res = lanSyncManager.startPairing()
             withContext(Dispatchers.Main) {
                 if (res.isFailure) {
-                    showBanner("Could not arm pairing: ${res.exceptionOrNull()?.message ?: "error"}")
+                    showBanner("Could not start phone connection: ${res.exceptionOrNull()?.message ?: "error"}")
                 }
             }
             // Keep pairing status refreshed until expiry or completion
@@ -1255,7 +1255,7 @@ class DesktopAppState(
     fun unpairLanSyncDevice(deviceId: String) {
         scope.launch(Dispatchers.IO) {
             if (lanSyncManager.unpairDevice(deviceId)) {
-                withContext(Dispatchers.Main) { showBanner("Unpaired LAN Sync device") }
+                withContext(Dispatchers.Main) { showBanner("Phone disconnected") }
             }
         }
     }

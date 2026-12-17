@@ -294,9 +294,9 @@ fun WindowScope.CustomTitleBar(
                         }
                         val label = when {
                             syncStatus.lastError != null -> "Sync Error"
-                            syncStatus.pairingSession != null -> "Pairing..."
+                            syncStatus.pairingSession != null -> "Connecting..."
                             syncStatus.activeConnections > 0 -> "Syncing..."
-                            syncStatus.running -> if (syncStatus.pairedDevices.isEmpty()) "LAN Sync" else "Sync Ready (${syncStatus.pairedDevices.size})"
+                            syncStatus.running -> if (syncStatus.pairedDevices.isEmpty()) "Phone Sync" else "Sync Ready (${syncStatus.pairedDevices.size})"
                             else -> "Sync Off"
                         }
                         Surface(

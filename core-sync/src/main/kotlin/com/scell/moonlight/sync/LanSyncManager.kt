@@ -56,7 +56,7 @@ class LanSyncManager(
                 running = true,
                 boundPort = boundPort,
                 mdnsActive = mdnsOk,
-                lastMessage = "Listening over HTTPS on port $boundPort",
+                lastMessage = "Ready for your phone over Wi-Fi",
                 error = null,
             )
             Result.success(_status.value)
@@ -77,7 +77,7 @@ class LanSyncManager(
         server?.stop()
         server = null
         authStore.cancelPairingSession()
-        refreshStatus(running = false, mdnsActive = false, lastMessage = "LAN Sync stopped", error = null)
+        refreshStatus(running = false, mdnsActive = false, lastMessage = "Phone sync turned off", error = null)
     }
 
     @Synchronized
@@ -97,7 +97,7 @@ class LanSyncManager(
         val host = SyncAuthStore.discoverLanIpv4Addresses().firstOrNull() ?: "127.0.0.1"
         val boundPort = server?.actualPort ?: port
         val session = authStore.startPairingSession(host = host, port = boundPort, certSha256 = mat.certSha256)
-        refreshStatus(lastMessage = "Pairing armed (expires in 2m)")
+        refreshStatus(lastMessage = "Ready to connect (expires in 2 minutes)")
         return Result.success(session)
     }
 
@@ -111,7 +111,7 @@ class LanSyncManager(
     fun unpairDevice(deviceId: String): Boolean {
         val removed = authStore.unpairDevice(deviceId)
         stateStore.removeBaseline(deviceId)
-        refreshStatus(lastMessage = if (removed) "Unpaired device" else _status.value.lastSyncMessage)
+        refreshStatus(lastMessage = if (removed) "Disconnected phone" else _status.value.lastSyncMessage)
         return removed
     }
 
