@@ -285,7 +285,7 @@ fun HomeScreen(
                         }
                         item("gs-pod") {
                             SpotifyShelfCard(
-                                title = "Podcasts",
+                                title = "Galaxies",
                                 subtitle = "Follow YouTube creators and listen offline",
                                 cover = null,
                                 placeholderIcon = Icons.Default.Podcasts,
@@ -339,7 +339,7 @@ fun HomeScreen(
         // Followed Podcasts shelf
         if (podcastChannels.isNotEmpty()) {
             item("podcasts-shelf") {
-                ShelfSection(title = "Your podcasts") {
+                ShelfSection(title = "Your galaxies") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(podcastChannels, key = { it.id }) { ch ->
                             val latest = ch.episodes.firstOrNull()

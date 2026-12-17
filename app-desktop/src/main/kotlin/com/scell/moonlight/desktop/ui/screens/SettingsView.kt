@@ -583,12 +583,12 @@ fun SettingsView(
                 }
             }
 
-            // Podcasts
-            if (matches("podcasts", "channels", "episodes", "sidebar")) {
-                SettingsSection("Podcasts") {
+            // Galaxies (Podcasts)
+            if (matches("galaxies", "podcasts", "channels", "episodes", "sidebar")) {
+                SettingsSection("Galaxies") {
                     SettingSwitchRow(
-                        title = "Show Podcasts in sidebar",
-                        subtitle = "Display Podcasts in the left navigation bar",
+                        title = "Show Galaxies in sidebar",
+                        subtitle = "Display Galaxies (podcasts) in the left navigation bar",
                         checked = settings.podcastShown,
                         onCheckedChange = { on -> onUpdateSettings { it.copy(podcastShown = on) } },
                     )
@@ -596,7 +596,7 @@ fun SettingsView(
                         title = "Followed channels (${podcastChannels.size})",
                         subtitle = "Manage notifications, auto-download, retention, and playback speed",
                     ) {
-                        SpotifyPillButton("Open Podcasts", onClick = onOpenPodcasts)
+                        SpotifyPillButton("Open Galaxies", onClick = onOpenPodcasts)
                     }
                     podcastChannels.forEach { ch ->
                         val avatar = rememberRemoteCover(ch.icon)
@@ -1137,7 +1137,7 @@ fun SettingsView(
                             colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
                             shape = CircleShape,
                         ) {
-                            Text("Run Installer (${downloadedUpdateFile.name})", fontWeight = FontWeight.Bold)
+                            Text("Install & Restart (${downloadedUpdateFile.name})", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

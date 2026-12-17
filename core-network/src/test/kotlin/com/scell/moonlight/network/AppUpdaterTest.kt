@@ -83,4 +83,37 @@ class AppUpdaterTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun externalUpdaterScriptExtractionAndResultRoundTrip() {
+        val dir = Files.createTempDirectory("moonlight-ext-updater-test-").toFile()
+        try {
+            val script = AppUpdater.writeExternalUpdaterScript(dir)
+            assertTrue(script.isFile)
+            val content = script.readText(Charsets.UTF_8)
+            assertTrue(content.contains("Moonlight Updater"))
+            assertTrue(content.contains("REINSTALLMODE=vomus"))
+
+            val resultFile = java.io.File(dir, "last-update-result.json")
+            resultFile.writeText("""{"status":"ok","targetVersion":"v2.1.5","exitCode":0,"message":"Updated cleanly."}""")
+            val parsed = AppUpdater.readAndConsumeUpdateResult(dir)
+            assertNotNull(parsed)
+            assertEquals("ok", parsed.status)
+            assertEquals("v2.1.5", parsed.targetVersion)
+            assertEquals(0, parsed.exitCode)
+            assertFalse(resultFile.exists())
+
+            val payload = "verified-msi-content".toByteArray()
+            val sha = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+            val msiFile = java.io.File(dir, "Moonlight-2.1.5.msi").apply { writeBytes(payload) }
+            val asset = AppUpdater.ReleaseAsset("Moonlight-2.1.5.msi", "https://example.com/m.msi", payload.size.toLong(), sha)
+            assertNotNull(AppUpdater.findVerifiedExistingAsset(asset, dir))
+
+            val badShaAsset = asset.copy(sha256 = "0000000000000000000000000000000000000000000000000000000000000000")
+            assertFalse(AppUpdater.findVerifiedExistingAsset(badShaAsset, dir) != null)
+            assertTrue(msiFile.isFile)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

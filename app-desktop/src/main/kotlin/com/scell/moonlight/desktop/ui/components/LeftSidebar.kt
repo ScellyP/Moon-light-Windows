@@ -1,5 +1,6 @@
 package com.scell.moonlight.desktop.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,11 +23,8 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -44,16 +43,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.state.DesktopRoute
+import com.scell.moonlight.desktop.state.rememberPlaylistCover
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.model.AppSettings
 import com.scell.moonlight.model.Playlist
+import com.scell.moonlight.model.Track
 
 @Composable
 fun LeftSidebar(
@@ -62,15 +65,14 @@ fun LeftSidebar(
     expandedWidth: Dp = 248.dp,
     settings: AppSettings,
     playlists: List<Playlist>,
-    allSongCount: Int,
-    likedCount: Int,
-    recentCount: Int,
+    tracks: List<Track>,
     onToggleCollapse: () -> Unit,
     onNavigate: (DesktopRoute) -> Unit,
     onCreatePlaylist: (String, String) -> Unit,
 ) {
     val tint = LocalDesktopTint.current
     var showCreateDialog by remember { mutableStateOf(false) }
+    val tracksByRef = remember(tracks) { tracks.associateBy { it.ref } }
 
     Column(
         modifier = Modifier
@@ -114,7 +116,7 @@ fun LeftSidebar(
             onNavigate(DesktopRoute.Library)
         }
         if (settings.podcastShown) {
-            SidebarNavButton("Podcasts", Icons.Default.Podcasts, activeRoute is DesktopRoute.Podcasts, collapsed) {
+            SidebarNavButton("Galaxies", Icons.Default.Podcasts, activeRoute is DesktopRoute.Podcasts, collapsed) {
                 onNavigate(DesktopRoute.Podcasts)
             }
         }
@@ -123,46 +125,6 @@ fun LeftSidebar(
                 onNavigate(DesktopRoute.Downloads)
             }
         }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tint.hoverBg)
-
-        if (!collapsed) {
-            Text(
-                text = "COLLECTIONS",
-                color = tint.muted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-
-        PlaylistRowItem(
-            label = "All Songs",
-            subtitle = "$allSongCount ${if (allSongCount == 1) "song" else "songs"}",
-            icon = Icons.Default.MusicNote,
-            iconTint = tint.accent,
-            selected = activeRoute is DesktopRoute.AllSongs,
-            collapsed = collapsed,
-            onClick = { onNavigate(DesktopRoute.AllSongs) },
-        )
-        PlaylistRowItem(
-            label = "Liked Songs",
-            subtitle = "$likedCount liked",
-            icon = Icons.Default.Favorite,
-            iconTint = tint.accent,
-            selected = activeRoute is DesktopRoute.LikedSongs,
-            collapsed = collapsed,
-            onClick = { onNavigate(DesktopRoute.LikedSongs) },
-        )
-        PlaylistRowItem(
-            label = "Recently Played",
-            subtitle = "$recentCount ${if (recentCount == 1) "track" else "tracks"}",
-            icon = Icons.Default.History,
-            iconTint = tint.muted,
-            selected = activeRoute is DesktopRoute.RecentSongs,
-            collapsed = collapsed,
-            onClick = { onNavigate(DesktopRoute.RecentSongs) },
-        )
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tint.hoverBg)
 
@@ -200,9 +162,12 @@ fun LeftSidebar(
             }
             items(playlists, key = { it.id }) { pl ->
                 val selected = activeRoute is DesktopRoute.PlaylistDetail && activeRoute.playlistId == pl.id
+                val firstTrackId = remember(pl, tracksByRef) { pl.songs.firstNotNullOfOrNull { tracksByRef[it.ref]?.id } }
+                val cover = rememberPlaylistCover(pl.id, firstTrackId)
                 PlaylistRowItem(
                     label = pl.name,
                     subtitle = "${pl.songs.size} ${if (pl.songs.size == 1) "song" else "songs"}",
+                    cover = cover,
                     icon = Icons.AutoMirrored.Filled.QueueMusic,
                     iconTint = if (selected) tint.accent else tint.muted,
                     selected = selected,
@@ -303,6 +268,7 @@ private fun SidebarNavButton(
 private fun PlaylistRowItem(
     label: String,
     subtitle: String,
+    cover: ImageBitmap?,
     icon: ImageVector,
     iconTint: Color,
     selected: Boolean,
@@ -327,7 +293,16 @@ private fun PlaylistRowItem(
                 .background(tint.cardBg),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(18.dp))
+            if (cover != null) {
+                Image(
+                    bitmap = cover,
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(18.dp))
+            }
         }
         if (!collapsed) {
             Spacer(Modifier.width(10.dp))

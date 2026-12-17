@@ -97,6 +97,144 @@ object AppUpdater {
         }
     }
 
+    data class ExternalUpdaterLaunchResult(
+        val scriptFile: File,
+        val statusFile: File,
+        val logFile: File,
+    )
+
+    data class UpdateResult(
+        val status: String,
+        val targetVersion: String,
+        val exitCode: Int,
+        val message: String,
+    )
+
+    /** Returns the already-downloaded asset file if it exists locally and passes size + SHA-256 verification. */
+    fun findVerifiedExistingAsset(asset: ReleaseAsset, destDir: File): File? {
+        val file = File(destDir, asset.name)
+        if (!file.isFile) return null
+        if (asset.size > 0L && file.length() != asset.size) return null
+        if (!asset.sha256.isNullOrBlank()) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { inp ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actual.equals(asset.sha256, ignoreCase = true)) return null
+        }
+        return file
+    }
+
+    fun readAndConsumeUpdateResult(updatesDir: File): UpdateResult? {
+        val file = File(updatesDir, "last-update-result.json")
+        if (!file.isFile) return null
+        val text = try { file.readText(Charsets.UTF_8) } catch (_: Exception) { null }
+        try { file.delete() } catch (_: Exception) {}
+        if (text.isNullOrBlank()) return null
+        return try {
+            val obj = JSONObject(text)
+            UpdateResult(
+                status = obj.optString("status", ""),
+                targetVersion = obj.optString("targetVersion", ""),
+                exitCode = obj.optInt("exitCode", -1),
+                message = obj.optString("message", ""),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun cleanUpdatesDir(updatesDir: File) {
+        if (!updatesDir.isDirectory) return
+        updatesDir.listFiles()?.forEach { f ->
+            val lower = f.name.lowercase()
+            if (lower.endsWith(".msi") || lower.endsWith(".exe") || lower.endsWith(".part") || lower.endsWith(".ps1")) {
+                try { f.delete() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun writeExternalUpdaterScript(updatesDir: File): File {
+        updatesDir.mkdirs()
+        val scriptBytes = AppUpdater::class.java.getResourceAsStream("/updater/MoonlightUpdater.ps1")
+            ?.use { it.readBytes() }
+            ?: error("Missing embedded external updater script resource (/updater/MoonlightUpdater.ps1)")
+        val scriptFile = File(updatesDir, "MoonlightUpdater.ps1")
+        // Prefix UTF-8 BOM so Windows PowerShell 5.1 always interprets UTF-8 cleanly.
+        FileOutputStream(scriptFile).use { out ->
+            out.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+            out.write(scriptBytes)
+        }
+        return scriptFile
+    }
+
+    /**
+     * Extracts and launches a detached external updater component outside Moonlight's installation directory.
+     * The caller should save state and exit immediately afterward so Windows Installer holds zero file locks.
+     */
+    fun launchExternalUpdater(
+        updatesDir: File,
+        installerFile: File,
+        targetVersion: String?,
+        fallbackAsset: ReleaseAsset?,
+        appPid: Long = ProcessHandle.current().pid(),
+        appExePath: String? = ProcessHandle.current().info().command().orElse(null),
+    ): Result<ExternalUpdaterLaunchResult> = try {
+        val os = System.getProperty("os.name") ?: ""
+        if (!os.contains("win", ignoreCase = true)) {
+            Result.failure(IllegalStateException("External Windows updater is only supported on Windows"))
+        } else {
+            val scriptFile = writeExternalUpdaterScript(updatesDir)
+            val statusFile = File(updatesDir, "last-update-result.json")
+            val logFile = File(updatesDir, "updater.log")
+            val launcherLog = File(updatesDir, "updater-launch.log")
+
+            val sysRoot = System.getenv("SystemRoot") ?: "C:\\Windows"
+            val psExe = File(sysRoot, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+                .takeIf { it.isFile }?.absolutePath ?: "powershell.exe"
+
+            val args = mutableListOf(
+                psExe,
+                "-NoProfile",
+                "-ExecutionPolicy", "Bypass",
+                "-STA",
+                "-WindowStyle", "Hidden",
+                "-File", scriptFile.absolutePath,
+                "-InstallerPath", installerFile.absolutePath,
+                "-AppPid", appPid.toString(),
+                "-AppExePath", appExePath ?: "",
+                "-TargetVersion", targetVersion ?: "",
+                "-FallbackUrl", fallbackAsset?.downloadUrl ?: "",
+                "-FallbackFile", fallbackAsset?.name ?: "",
+                "-FallbackSha256", fallbackAsset?.sha256 ?: "",
+                "-StatusFile", statusFile.absolutePath,
+                "-LogFile", logFile.absolutePath,
+            )
+
+            val proc = ProcessBuilder(args)
+                .directory(updatesDir)
+                .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                .redirectOutput(ProcessBuilder.Redirect.to(launcherLog))
+                .redirectErrorStream(true)
+                .start()
+
+            if (proc.waitFor(300, java.util.concurrent.TimeUnit.MILLISECONDS) && proc.exitValue() != 0) {
+                val detail = try { launcherLog.readText().trim().take(240) } catch (_: Exception) { "" }
+                Result.failure(IllegalStateException("External updater exited early (${proc.exitValue()})${if (detail.isNotEmpty()) ": $detail" else ""}"))
+            } else {
+                Result.success(ExternalUpdaterLaunchResult(scriptFile, statusFile, logFile))
+            }
+        }
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     /** msiexec exit codes meaning "this system can't install the package" (vs. user cancel / success). */
     private val MSI_UNSUPPORTED_CODES = setOf(1603, 1619, 1620, 1624, 1633, 1639, 1640)
 

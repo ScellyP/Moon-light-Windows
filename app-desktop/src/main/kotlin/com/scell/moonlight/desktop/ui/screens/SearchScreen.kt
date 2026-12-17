@@ -257,7 +257,7 @@ fun SearchScreen(
                     }
                     item("browse-pod") {
                         TiltedBrowseCard(
-                            title = "Podcasts",
+                            title = "Galaxies",
                             subtitle = "YouTube channels & episodes",
                             color = BROWSE_PALETTE[1],
                             coverTrackId = null,

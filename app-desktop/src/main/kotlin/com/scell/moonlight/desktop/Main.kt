@@ -151,6 +151,7 @@ fun main() {
                 },
                 onExitApp = {
                     exitApplication()
+                    kotlin.system.exitProcess(0)
                 },
             )
         }
@@ -422,9 +423,7 @@ fun WindowScope.MoonlightDesktopApp(
                         expandedWidth = clampedLeftWidth,
                         settings = settings,
                         playlists = playlists,
-                        allSongCount = tracks.size,
-                        likedCount = likedTracks.size,
-                        recentCount = recentTracks.size,
+                        tracks = tracks,
                         onToggleCollapse = appState::toggleSidebarCollapsed,
                         onNavigate = appState::navigate,
                         onCreatePlaylist = { name, desc -> appState.createPlaylist(name, desc) },
@@ -1134,7 +1133,7 @@ private fun UpdatePromptDialog(
                 downloadedFile != null -> Button(
                     onClick = onInstall,
                     colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
-                ) { Text("Run Installer", fontWeight = FontWeight.Bold) }
+                ) { Text("Install & Restart", fontWeight = FontWeight.Bold) }
                 release.asset != null -> Button(
                     onClick = onDownload,
                     colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),

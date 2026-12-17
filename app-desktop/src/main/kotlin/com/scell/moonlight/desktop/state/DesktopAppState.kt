@@ -311,6 +311,7 @@ class DesktopAppState(
 
     init {
         CoverImageCache.configure(appDataDir, File(settings.value.libraryRoot))
+        consumePendingUpdateResult()
         tray.install()
         scope.launch {
             var lastPodcastTrack: String? = null
@@ -1367,6 +1368,24 @@ class DesktopAppState(
         }
     }
 
+    private fun consumePendingUpdateResult() {
+        val updatesDir = File(appDataDir, "updates")
+        val res = AppUpdater.readAndConsumeUpdateResult(updatesDir) ?: return
+        when (res.status) {
+            "ok" -> {
+                if (res.targetVersion.isNotBlank() && AppUpdater.isNewer(res.targetVersion, AppVersion.CURRENT)) {
+                    _updateStatus.value = "Installer finished, but Moonlight is still v${AppVersion.CURRENT}. Check updates\\msi-install.log."
+                } else {
+                    AppUpdater.cleanUpdatesDir(updatesDir)
+                    _updateStatus.value = "Updated to v${AppVersion.CURRENT}."
+                }
+            }
+            "failed" -> {
+                _updateStatus.value = res.message.ifBlank { "Update failed (exit ${res.exitCode})." }
+            }
+        }
+    }
+
     fun checkForUpdates(silentIfUpToDate: Boolean = false) {
         scope.launch(Dispatchers.IO) {
             _updateStatus.value = "Checking GitHub Releases..."
@@ -1375,7 +1394,14 @@ class DesktopAppState(
                 onSuccess = { rel ->
                     if (rel != null && AppUpdater.isNewer(rel.tag, AppVersion.CURRENT)) {
                         _updateRelease.value = rel
-                        _updateStatus.value = "Update available: ${rel.tag}"
+                        val updatesDir = File(appDataDir, "updates")
+                        val existing = rel.asset?.let { AppUpdater.findVerifiedExistingAsset(it, updatesDir) }
+                        if (existing != null) {
+                            _downloadedUpdateFile.value = existing
+                            _updateStatus.value = "Verified ${existing.name}. Ready to install and restart."
+                        } else {
+                            _updateStatus.value = "Update available: ${rel.tag}"
+                        }
                     } else {
                         if (!silentIfUpToDate) {
                             _updateStatus.value = "Up to date (v${AppVersion.CURRENT})."
@@ -1403,7 +1429,7 @@ class DesktopAppState(
             res.fold(
                 onSuccess = { file ->
                     _downloadedUpdateFile.value = file
-                    _updateStatus.value = "Verified ${file.name}. Ready to install."
+                    _updateStatus.value = "Verified ${file.name}. Ready to install and restart."
                 },
                 onFailure = { err ->
                     _updateStatus.value = "Update download failed: ${err.message}"
@@ -1413,33 +1439,40 @@ class DesktopAppState(
     }
 
     /**
-     * Runs the downloaded installer. The MSI is preferred; if this Windows can't run it
-     * (no msiexec, MSI service error, unsupported platform) the .exe installer from the same release
-     * is downloaded, verified and launched instead.
+     * Launches the detached external Windows updater component, then exits Moonlight cleanly so zero
+     * installation files remain locked while the MSI/EXE update applies and relaunches the app.
      */
     fun installDownloadedUpdate(file: File) {
         scope.launch(Dispatchers.IO) {
+            val updatesDir = File(appDataDir, "updates")
+            val rel = _updateRelease.value
+            val isWindows = (System.getProperty("os.name") ?: "").contains("win", ignoreCase = true)
+            if (isWindows) {
+                _updateStatus.value = "Starting Moonlight Updater..."
+                val ext = AppUpdater.launchExternalUpdater(
+                    updatesDir = updatesDir,
+                    installerFile = file,
+                    targetVersion = rel?.tag,
+                    fallbackAsset = if (file.name.endsWith(".msi", true)) rel?.fallbackAsset else null,
+                )
+                if (ext.isSuccess) {
+                    _updateStatus.value = "Closing Moonlight to apply the update..."
+                    withContext(Dispatchers.Main) {
+                        release()
+                        onExitApp()
+                    }
+                    return@launch
+                }
+                _updateStatus.value = "Could not launch external updater: ${ext.exceptionOrNull()?.message}"
+                return@launch
+            }
+
             val launched = AppUpdater.launchInstaller(file)
             if (launched.isSuccess) {
                 _updateStatus.value = "Installer started. Follow the installer prompts to finish updating."
-                return@launch
-            }
-            val fallback = _updateRelease.value?.fallbackAsset
-            if (!file.name.endsWith(".msi", true) || fallback == null) {
+            } else {
                 _updateStatus.value = "Could not launch installer: ${launched.exceptionOrNull()?.message}"
-                return@launch
             }
-            _updateStatus.value = "MSI isn't supported here; downloading ${fallback.name}..."
-            AppUpdater.downloadAndVerify(fallback, File(appDataDir, "updates")) { p ->
-                _updateStatus.value = "Downloading ${fallback.name} (${(p * 100).toInt()}%)..."
-            }.fold(
-                onSuccess = { exe ->
-                    _downloadedUpdateFile.value = exe
-                    val r = AppUpdater.launchInstaller(exe)
-                    _updateStatus.value = if (r.isSuccess) "Installer started." else "Could not launch installer: ${r.exceptionOrNull()?.message}"
-                },
-                onFailure = { _updateStatus.value = "Fallback download failed: ${it.message}" },
-            )
         }
     }
 

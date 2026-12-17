@@ -114,7 +114,7 @@ fun PodcastsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column {
-                Text("Podcasts", color = tint.text, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Galaxies", color = tint.text, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                 Text("${channels.size} / ${PodcastStore.MAX_CHANNELS} YouTube channels followed", color = tint.muted, fontSize = 12.sp)
             }
             OutlinedButton(enabled = !busy && channels.isNotEmpty(), onClick = onRefreshAll) {
