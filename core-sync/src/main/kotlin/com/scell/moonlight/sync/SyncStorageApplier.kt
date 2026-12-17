@@ -1,25 +1,33 @@
 package com.scell.moonlight.sync
 
+import com.scell.moonlight.library.MoonlightRefs
 import com.scell.moonlight.library.SongLibrary
 import com.scell.moonlight.network.PodcastStore
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /**
- * Safety-hardened storage applier for playlist JSON sync:
+ * Safety-hardened storage applier for playlist JSON sync & missing referenced song transfers:
  * - Validates incoming playlist JSONs via [SongLibrary.sanitize] (ID regex + safe ref checks)
  * - Preserves incoming `updatedAt` timestamps so subsequent diffs stay accurate
- * - Snapshots overwritten playlists into .sync-backup/ before applying changes
- * - Soft-deletes playlists into playlists/.deleted/ tombstones
+ * - Streams incoming audio files into `.sync-staging/` with SHA-256 verification before atomic move
+ * - Snapshots overwritten playlists into `.sync-backup/` before applying changes
+ * - Never deletes or trashes audio files
  */
 class SyncStorageApplier(
     private val libraryRoot: File,
     @Suppress("unused") private val podcastStore: PodcastStore? = null,
 ) {
     companion object {
+        private val ALLOWED_AUDIO_ROOTS = setOf("Songs", "Audio", "ChapterSources", "Podcasts")
         private val ID_RE = Regex("^[a-z0-9][a-z0-9-]{0,79}$")
         private const val MAX_SNAPSHOTS = 10
     }
@@ -27,6 +35,66 @@ class SyncStorageApplier(
     private val stagingDir = File(libraryRoot, ".sync-staging")
     private val backupDir = File(libraryRoot, ".sync-backup")
     private val trashDir = File(libraryRoot, ".sync-trash")
+
+    fun resolveSafeAudioFile(ref: String): File? {
+        if (!MoonlightRefs.isSafeRef(ref)) return null
+        val top = ref.substringBefore('/')
+        if (top !in ALLOWED_AUDIO_ROOTS) return null
+        val ext = ref.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext !in MoonlightRefs.AUDIO_EXTENSIONS) return null
+        val rootSub = File(libraryRoot, top)
+        val resolved = MoonlightRefs.refToFile(libraryRoot, ref) ?: return null
+        val rootCanon = try { rootSub.canonicalFile } catch (_: Exception) { rootSub.absoluteFile }
+        val fileCanon = try { resolved.canonicalFile } catch (_: Exception) { resolved.absoluteFile }
+        if (!fileCanon.path.startsWith(rootCanon.path + File.separator)) return null
+        return fileCanon
+    }
+
+    fun stageAndInstallAudio(
+        ref: String,
+        input: InputStream,
+        expectedSha256: String?,
+        expectedSize: Long?,
+    ): Result<SyncUploadResult> {
+        val target = resolveSafeAudioFile(ref)
+            ?: return Result.failure(IllegalArgumentException("Unsafe or unsupported audio ref: $ref"))
+        stagingDir.mkdirs()
+        val part = File(stagingDir, "${UUID.randomUUID()}.part")
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            val buf = ByteArray(64 * 1024)
+            part.outputStream().buffered().use { out ->
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > SyncProtocol.MAX_AUDIO_FILE_BYTES) {
+                        throw IllegalStateException("Upload exceeded max allowed size (${SyncProtocol.MAX_AUDIO_FILE_BYTES} bytes)")
+                    }
+                    digest.update(buf, 0, read)
+                    out.write(buf, 0, read)
+                }
+            }
+            if (expectedSize != null && expectedSize > 0L && total != expectedSize) {
+                throw IllegalStateException("Size mismatch for $ref: expected $expectedSize, got $total")
+            }
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!expectedSha256.isNullOrBlank() && !SyncAuthStore.constantTimeEqualsHex(expectedSha256, actualSha)) {
+                throw IllegalStateException("SHA-256 mismatch for $ref")
+            }
+            target.parentFile?.mkdirs()
+            try {
+                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: Exception) {
+                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            Result.success(SyncUploadResult(ref = ref, sizeBytes = total, sha256 = actualSha, verified = true))
+        } catch (e: Exception) {
+            part.delete()
+            Result.failure(e)
+        }
+    }
 
     fun resolveSafePlaylistFile(id: String): File? {
         if (!ID_RE.matches(id)) return null

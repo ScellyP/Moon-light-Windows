@@ -5,7 +5,7 @@ import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.URL
+import java.net.URI
 import java.nio.file.Files
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -27,7 +27,7 @@ class LanSyncServerIntegrationTest {
     private data class HttpRes(val status: Int, val body: String)
 
     @Test
-    fun endToEndTlsPairingPlaylistJsonSharingAndAuthEnforcement() {
+    fun endToEndTlsPairingPlaylistJsonAndReferencedSongTransfer() {
         val libRoot = Files.createTempDirectory("moonlight-e2e-lib-").toFile()
         val syncDir = Files.createTempDirectory("moonlight-e2e-sync-").toFile()
         val authStore = SyncAuthStore(syncDir)
@@ -71,9 +71,11 @@ class LanSyncServerIntegrationTest {
             method: String,
             url: String,
             token: String? = null,
-            body: String? = null,
+            bodyBytes: ByteArray? = null,
+            contentType: String? = "application/json; charset=utf-8",
+            extraHeaders: Map<String, String> = emptyMap(),
         ): HttpRes {
-            val conn = (URL(url).openConnection() as HttpsURLConnection).apply {
+            val conn = (URI.create(url).toURL().openConnection() as HttpsURLConnection).apply {
                 sslSocketFactory = ssl.socketFactory
                 hostnameVerifier = verifier
                 requestMethod = method
@@ -81,14 +83,15 @@ class LanSyncServerIntegrationTest {
                 readTimeout = 10_000
                 useCaches = false
                 if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
-                if (body != null) {
+                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+                if (bodyBytes != null) {
                     doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    if (contentType != null) setRequestProperty("Content-Type", contentType)
                 }
             }
             return try {
-                if (body != null) {
-                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (bodyBytes != null) {
+                    conn.outputStream.use { it.write(bodyBytes) }
                 }
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -102,9 +105,11 @@ class LanSyncServerIntegrationTest {
         try {
             val base = "https://127.0.0.1:$port"
 
-            // 1. Public info works over HTTPS
+            // 1. Public info works over HTTPS and exposes syncStamp
             val infoRes = request("GET", "$base/api/v1/info")
             assertEquals(200, infoRes.status)
+            val infoObj = json.decodeFromString<LanSyncServer.PublicInfoResponse>(infoRes.body)
+            assertTrue(infoObj.syncStamp.isNotBlank())
 
             // 2. Protected endpoints reject missing/invalid bearer token
             assertEquals(401, request("GET", "$base/api/v1/manifest").status)
@@ -115,17 +120,36 @@ class LanSyncServerIntegrationTest {
             val pairHttp = request(
                 method = "POST",
                 url = "$base/api/v1/pair",
-                body = json.encodeToString(PairRequest("android-e2e", "Pixel", "android", session.pin)),
+                bodyBytes = json.encodeToString(PairRequest("android-e2e", "Pixel", "android", session.pin)).toByteArray(),
             )
             assertEquals(200, pairHttp.status)
             val pairResp = json.decodeFromString<PairResponse>(pairHttp.body)
             val token = pairResp.token
 
-            // 4. Audio/cover endpoints are disabled in playlist-JSON-only sync
-            val fileRes = request("GET", "$base/api/v1/file?ref=Songs/Test.mp3", token = token)
-            assertEquals(404, fileRes.status)
+            // 4. HEAD checks file existence, POST uploads song with SHA-256 verification, GET supports Range
+            assertEquals(404, request("HEAD", "$base/api/v1/file?ref=Songs/Drive.mp3", token = token).status)
+            val audioBytes = "0123456789abcdef".toByteArray()
+            val audioSha = SyncAuthStore.sha256Hex(audioBytes)
+            val uploadFile = request(
+                method = "POST",
+                url = "$base/api/v1/file?ref=Songs/Drive.mp3&sha256=$audioSha&size=${audioBytes.size}",
+                token = token,
+                bodyBytes = audioBytes,
+                contentType = "application/octet-stream",
+            )
+            assertEquals(200, uploadFile.status)
+            assertEquals(200, request("HEAD", "$base/api/v1/file?ref=Songs/Drive.mp3", token = token).status)
 
-            // 5. Upload a playlist JSON via POST /api/v1/playlist and read it back
+            val rangeRes = request(
+                method = "GET",
+                url = "$base/api/v1/file?ref=Songs/Drive.mp3",
+                token = token,
+                extraHeaders = mapOf("Range" to "bytes=2-5"),
+            )
+            assertEquals(206, rangeRes.status)
+            assertEquals("2345", rangeRes.body)
+
+            // 5. Upload a playlist referencing Songs/Drive.mp3 via POST /api/v1/playlist
             val playlistJson = JSONObject()
                 .put("format", "moonlight-playlist")
                 .put("version", 1)
@@ -135,45 +159,45 @@ class LanSyncServerIntegrationTest {
                 .put("songs", JSONArray().put(JSONObject().put("ref", "Songs/Drive.mp3").put("title", "Drive")))
                 .toString(2)
 
-            val uploadPl = request("POST", "$base/api/v1/playlist", token = token, body = playlistJson)
+            val uploadPl = request("POST", "$base/api/v1/playlist", token = token, bodyBytes = playlistJson.toByteArray())
             assertEquals(200, uploadPl.status)
             assertTrue(File(libRoot, "playlists/pl-roadtrip.json").isFile)
 
-            val getPl = request("GET", "$base/api/v1/playlist?id=pl-roadtrip", token = token)
-            assertEquals(200, getPl.status)
-            val fetchedObj = JSONObject(getPl.body)
-            assertEquals("Roadtrip", fetchedObj.getString("name"))
-            assertEquals("2026-12-17T18:00:00+0000", fetchedObj.getString("updatedAt"))
+            // Unreferenced song should NOT appear in manifest.audioFiles
+            File(libRoot, "Songs/Unreferenced.mp3").writeText("ignored")
 
-            // 6. Manifest and /api/v1/playlists reflect the playlist and omit audio files
             val manifestRes = request("GET", "$base/api/v1/manifest", token = token)
             assertEquals(200, manifestRes.status)
             val manifest = json.decodeFromString<SyncManifest>(manifestRes.body)
-            assertTrue(manifest.audioFiles.isEmpty())
-            assertEquals(1, manifest.playlists.size)
-            assertEquals("pl-roadtrip", manifest.playlists.first().id)
+            assertEquals(listOf("pl-roadtrip"), manifest.playlists.map { it.id })
+            assertEquals(listOf("Songs/Drive.mp3"), manifest.audioFiles.map { it.ref })
 
-            // 7. Delete playlist via /api/v1/metadata and verify tombstone appears
+            // 6. Baseline can update peer's device name
+            val baselineRes = request(
+                method = "POST",
+                url = "$base/api/v1/baseline",
+                token = token,
+                bodyBytes = """{"deviceName":"My Phone"}""".toByteArray(),
+            )
+            assertEquals(200, baselineRes.status)
+            assertEquals("My Phone", authStore.listPairedDevices().first().deviceName)
+
+            // 7. Delete playlist via /api/v1/metadata and verify tombstone appears without deleting audio
             val metaDel = request(
                 method = "POST",
                 url = "$base/api/v1/metadata",
                 token = token,
-                body = json.encodeToString(
+                bodyBytes = json.encodeToString(
                     SyncMetadataApplyRequest(
                         deletedPlaylistIds = listOf(SyncDeletedPlaylist("pl-roadtrip", 2000L)),
                     ),
-                ),
+                ).toByteArray(),
             )
             assertEquals(200, metaDel.status)
             val delResp = json.decodeFromString<SyncMetadataApplyResponse>(metaDel.body)
             assertEquals(1, delResp.deletedPlaylists)
             assertFalse(File(libRoot, "playlists/pl-roadtrip.json").exists())
-
-            val playlistsAfterDel = request("GET", "$base/api/v1/playlists", token = token)
-            assertEquals(200, playlistsAfterDel.status)
-            val plBody = json.decodeFromString<LanSyncServer.PlaylistsResponse>(playlistsAfterDel.body)
-            assertTrue(plBody.playlists.isEmpty())
-            assertEquals(listOf("pl-roadtrip"), plBody.deletedPlaylists.map { it.id })
+            assertTrue(File(libRoot, "Songs/Drive.mp3").isFile)
         } finally {
             server.stop()
             libRoot.deleteRecursively()

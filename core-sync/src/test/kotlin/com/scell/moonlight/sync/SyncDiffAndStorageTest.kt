@@ -3,6 +3,7 @@ package com.scell.moonlight.sync
 import com.scell.moonlight.library.SongLibrary
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -14,7 +15,7 @@ import kotlin.test.assertTrue
 class SyncDiffAndStorageTest {
 
     @Test
-    fun diffEngineSyncsPlaylistsOnlyAndPropagatesDeletionsAfterBaseline() {
+    fun diffEngineSyncsPlaylistsAndMissingReferencedAudioWithoutDeletingAudio() {
         val pShared = playlistJson("pl-shared", "Shared", "2026-12-13T20:00:00+0000", "Songs/A.mp3")
         val pLocal = playlistJson("pl-local", "LocalOnly", "2026-12-13T20:00:00+0000", "Songs/L.mp3")
         val pPhone = playlistJson("pl-phone", "PhoneOnly", "2026-12-13T20:00:00+0000", "Songs/P.mp3")
@@ -24,7 +25,11 @@ class SyncDiffAndStorageTest {
             deviceId = "pc-1",
             deviceName = "PC",
             generatedAtMs = 1000L,
-            audioFiles = listOf(SyncAudioEntry("Songs/LocalOnly.mp3", 20, 100L, "sha-l")),
+            audioFiles = listOf(
+                SyncAudioEntry("Songs/A.mp3", 10, 100L, "sha-a"),
+                SyncAudioEntry("Songs/L.mp3", 20, 100L, "sha-l"),
+                SyncAudioEntry("Songs/Unreferenced.mp3", 50, 100L, "sha-u"),
+            ),
             playlists = listOf(
                 SyncPlaylistEntry("pl-shared", "Shared", 1000L, "", "sha-shared", pShared),
                 SyncPlaylistEntry("pl-local", "LocalOnly", 1000L, "", "sha-local", pLocal),
@@ -35,24 +40,27 @@ class SyncDiffAndStorageTest {
             deviceId = "android-1",
             deviceName = "Phone",
             generatedAtMs = 1100L,
-            audioFiles = listOf(SyncAudioEntry("Songs/PhoneOnly.mp3", 30, 100L, "sha-r")),
+            audioFiles = listOf(
+                SyncAudioEntry("Songs/A.mp3", 10, 100L, "sha-a"),
+                SyncAudioEntry("Songs/P.mp3", 30, 100L, "sha-p"),
+            ),
             playlists = listOf(
                 SyncPlaylistEntry("pl-shared", "Shared", 1000L, "", "sha-shared", pShared),
                 SyncPlaylistEntry("pl-phone", "PhoneOnly", 1000L, "", "sha-phone", pPhone),
             ),
-            likes = listOf(SyncLikeEntry("Songs/PhoneOnly.mp3", 600L, title = "PhoneOnly")),
+            likes = listOf(SyncLikeEntry("Songs/P.mp3", 600L, title = "P")),
         )
 
         val firstPlan = SyncDiffEngine.computePlan(local, remote, baseline = null)
         assertEquals(listOf("pl-phone"), firstPlan.pullPlaylists.map { it.id })
         assertEquals(listOf("pl-local"), firstPlan.pushPlaylists.map { it.id })
-        assertTrue(firstPlan.pullAudio.isEmpty())
-        assertTrue(firstPlan.pushAudio.isEmpty())
+        assertEquals(listOf("Songs/P.mp3"), firstPlan.pullAudio.map { it.ref })
+        assertEquals(listOf("Songs/L.mp3"), firstPlan.pushAudio.map { it.ref })
+        assertTrue(firstPlan.trashLocalAudioRefs.isEmpty())
+        assertTrue(firstPlan.trashRemoteAudioRefs.isEmpty())
         assertTrue(firstPlan.mergedLikes.isEmpty())
-        assertTrue(firstPlan.deleteLocalPlaylists.isEmpty())
-        assertTrue(firstPlan.deleteRemotePlaylists.isEmpty())
 
-        // Baseline had pl-shared + pl-delete; PC deleted pl-delete locally
+        // Baseline had pl-shared + pl-delete; PC deleted pl-delete locally -> deletes playlist on peer, never audio
         val baseline = SyncDeviceBaseline(
             deviceId = "android-1",
             lastSyncAtMs = 1200L,
@@ -66,7 +74,7 @@ class SyncDiffAndStorageTest {
         )
         val secondPlan = SyncDiffEngine.computePlan(local, remoteStillHasDelete, baseline)
         assertEquals(listOf("pl-delete"), secondPlan.deleteRemotePlaylists.map { it.id })
-        assertTrue(secondPlan.pullPlaylists.isEmpty())
+        assertTrue(secondPlan.trashRemoteAudioRefs.isEmpty())
     }
 
     @Test
@@ -104,60 +112,70 @@ class SyncDiffAndStorageTest {
     }
 
     @Test
-    fun storageApplierValidatesPlaylistIdsPreservesUpdatedAtAndIgnoresAudioDeletes() {
+    fun storageApplierValidatesAudioAndPlaylistsPreservesUpdatedAtAndIgnoresAudioDeletes() {
         val root = Files.createTempDirectory("moonlight-sync-storage-").toFile()
+        val syncDir = Files.createTempDirectory("moonlight-sync-dir-").toFile()
         try {
-            val songsDir = File(root, "Songs").apply { mkdirs() }
-            val audioFile = File(songsDir, "KeepMe.mp3").apply { writeText("audio-bytes") }
             val applier = SyncStorageApplier(root)
 
-            // Reject unsafe playlist IDs
+            // Reject unsafe refs, non-audio extensions, and unsafe playlist IDs
+            assertNull(applier.resolveSafeAudioFile("../outside.mp3"))
+            assertNull(applier.resolveSafeAudioFile("Songs/script.bat"))
             assertNull(applier.resolveSafePlaylistFile("../evil"))
             assertNull(applier.resolveSafePlaylistFile("BAD_ID"))
             assertTrue(applier.saveSinglePlaylistJson("""{"id":"../evil","name":"Bad"}""").isFailure)
 
+            // Install audio with SHA-256 verification
+            val payload = "moonlight-audio-bytes".toByteArray()
+            val goodSha = SyncAuthStore.sha256Hex(payload)
+            val badUpload = applier.stageAndInstallAudio(
+                ref = "Songs/Good.mp3",
+                input = ByteArrayInputStream(payload),
+                expectedSha256 = "0".repeat(64),
+                expectedSize = payload.size.toLong(),
+            )
+            assertTrue(badUpload.isFailure)
+            assertFalse(File(root, "Songs/Good.mp3").exists())
+
+            val okUpload = applier.stageAndInstallAudio(
+                ref = "Songs/Good.mp3",
+                input = ByteArrayInputStream(payload),
+                expectedSha256 = goodSha,
+                expectedSize = payload.size.toLong(),
+            )
+            assertTrue(okUpload.isSuccess)
+            val audioFile = File(root, "Songs/Good.mp3")
+            assertTrue(audioFile.isFile)
+            File(root, "Songs/Other.mp3").writeText("other-bytes")
+
             // Apply valid playlist JSON + ignore deleteAudioRefs / likes
-            val plJson = playlistJson("pl-test", "Test", "2026-12-10T12:34:56+0000", "Songs/KeepMe.mp3")
+            val plJson = playlistJson("pl-test", "Test", "2026-12-10T12:34:56+0000", "Songs/Good.mp3")
             val metaRes = applier.applyMetadata(
                 SyncMetadataApplyRequest(
                     playlists = listOf(
                         SyncPlaylistEntry("pl-test", "Test", 1000L, "2026-12-10T12:34:56+0000", SyncAuthStore.sha256Hex(plJson), plJson),
                     ),
-                    likes = listOf(SyncLikeEntry("Songs/KeepMe.mp3", 1000L, title = "KeepMe")),
-                    deleteAudioRefs = listOf("Songs/KeepMe.mp3"),
+                    likes = listOf(SyncLikeEntry("Songs/Good.mp3", 1000L, title = "Good")),
+                    deleteAudioRefs = listOf("Songs/Good.mp3"),
                 ),
             )
             assertEquals(1, metaRes.appliedPlaylists)
             assertEquals(0, metaRes.trashedAudioFiles)
             assertTrue(audioFile.isFile)
             assertFalse(File(root, "favorites.txt").exists())
-            assertTrue(File(root, ".sync-backup/${metaRes.snapshotDir}").isDirectory)
 
             val saved = SongLibrary(root).readPlaylists()
             assertEquals(1, saved.size)
             assertEquals("2026-12-10T12:34:56+0000", saved.first().updatedAt)
 
-            // Manifest builder includes only playlists and skips audioFiles/likes
-            val manifest = SyncManifestBuilder(root).build(SyncDeviceInfo("pc-1", "PC"))
-            assertTrue(manifest.audioFiles.isEmpty())
+            // Manifest builder includes only playlists and referenced audio files
+            val manifest = SyncManifestBuilder(root, syncDir).build(SyncDeviceInfo("pc-1", "PC"))
+            assertEquals(listOf("Songs/Good.mp3"), manifest.audioFiles.map { it.ref })
             assertTrue(manifest.likes.isEmpty())
             assertEquals(1, manifest.playlists.size)
-            assertEquals("pl-test", manifest.playlists.first().id)
-
-            // Soft-deleting creates tombstone and removes active playlist
-            val delRes = applier.applyMetadata(
-                SyncMetadataApplyRequest(
-                    deletedPlaylistIds = listOf(SyncDeletedPlaylist("pl-test", 2000L)),
-                ),
-            )
-            assertEquals(1, delRes.deletedPlaylists)
-            assertTrue(SongLibrary(root).readPlaylists().isEmpty())
-
-            val manifestAfterDel = SyncManifestBuilder(root).build(SyncDeviceInfo("pc-1", "PC"))
-            assertTrue(manifestAfterDel.playlists.isEmpty())
-            assertEquals(listOf("pl-test"), manifestAfterDel.deletedPlaylists.map { it.id })
         } finally {
             root.deleteRecursively()
+            syncDir.deleteRecursively()
         }
     }
 

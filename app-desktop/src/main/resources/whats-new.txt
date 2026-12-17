@@ -2,6 +2,8 @@
 
 What's new since the previous version:
 
+- **Auto Phone Sync & missing songs**: connect your phone once and Moonlight automatically keeps playlists and any missing songs in them in sync between PC and phone over Wi-Fi.
+- **Custom device name**: set your PC's name right in Settings → Phone Sync.
 - **Simpler Phone Sync**: simplified Wi-Fi playlist sync labels in plain language and hid IP addresses/ports by default.
 - **Updater connection fix**: update checks and downloads now fall back across all resolved IPv4/IPv6 addresses instead of timing out if one GitHub CDN IP is unreachable.
 - **LAN Sync now syncs playlist JSONs only**: local sync shares and syncs `playlists/*.json` files and playlist deletions (`.deleted` tombstones) over pinned HTTPS instead of hashing/transferring audio files, covers, or overwriting other metadata.

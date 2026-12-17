@@ -717,6 +717,7 @@ fun WindowScope.MoonlightDesktopApp(
                                 onStartLanSyncPairing = appState::startLanSyncPairing,
                                 onCancelLanSyncPairing = appState::cancelLanSyncPairing,
                                 onUnpairLanSyncDevice = appState::unpairLanSyncDevice,
+                                onUpdateLanSyncDeviceName = appState::updateLanSyncDeviceName,
                                 onCheckUpdates = { appState.checkForUpdates(silentIfUpToDate = false) },
                                 onDownloadUpdate = appState::downloadUpdate,
                                 onInstallUpdate = appState::installDownloadedUpdate,

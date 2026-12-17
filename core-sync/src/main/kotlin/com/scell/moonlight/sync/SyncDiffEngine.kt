@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 /**
  * Pure 3-way diff & conflict-safe merge engine comparing local and remote playlist manifests
- * (`playlists/<id>.json` + `playlists/.deleted/` tombstones) against an optional [SyncDeviceBaseline].
+ * (`playlists/<id>.json` + `playlists/.deleted/` tombstones) and missing referenced songs.
  */
 object SyncDiffEngine {
 
@@ -28,6 +28,8 @@ object SyncDiffEngine {
         val deleteLocalPlaylists = ArrayList<SyncDeletedPlaylist>()
         val deleteRemotePlaylists = ArrayList<SyncDeletedPlaylist>()
 
+        val resultingPlaylists = LinkedHashMap<String, SyncPlaylistEntry>()
+
         val allPlaylistIds = (localPlaylists.keys + remotePlaylists.keys).sorted()
         for (id in allPlaylistIds) {
             val l = localPlaylists[id]
@@ -42,8 +44,14 @@ object SyncDiffEngine {
                         val lChanged = bHash == null || l.sha256 != bHash
                         val rChanged = bHash == null || r.sha256 != bHash
                         when {
-                            !lChanged && rChanged -> pullPlaylists.add(r)
-                            lChanged && !rChanged -> pushPlaylists.add(l)
+                            !lChanged && rChanged -> {
+                                pullPlaylists.add(r)
+                                resultingPlaylists[id] = r
+                            }
+                            lChanged && !rChanged -> {
+                                pushPlaylists.add(l)
+                                resultingPlaylists[id] = l
+                            }
                             lChanged && rChanged -> {
                                 conflicts.add(
                                     SyncConflict(
@@ -56,8 +64,11 @@ object SyncDiffEngine {
                                         remoteTimestampMs = r.updatedAtMs,
                                     ),
                                 )
+                                resultingPlaylists[id] = l
                             }
                         }
+                    } else {
+                        resultingPlaylists[id] = l
                     }
                 }
                 l == null && r != null -> {
@@ -67,6 +78,7 @@ object SyncDiffEngine {
                         deleteRemotePlaylists.add(SyncDeletedPlaylist(id = id, deletedAtMs = lDel?.deletedAtMs ?: System.currentTimeMillis()))
                     } else {
                         pullPlaylists.add(r)
+                        resultingPlaylists[id] = r
                     }
                 }
                 l != null && r == null -> {
@@ -76,12 +88,40 @@ object SyncDiffEngine {
                         deleteLocalPlaylists.add(SyncDeletedPlaylist(id = id, deletedAtMs = rDel?.deletedAtMs ?: System.currentTimeMillis()))
                     } else {
                         pushPlaylists.add(l)
+                        resultingPlaylists[id] = l
                     }
                 }
             }
         }
 
+        // Transfer only missing audio files referenced in synced playlists (never delete audio files)
+        val referencedRefs = LinkedHashSet<String>()
+        for (entry in resultingPlaylists.values) {
+            try {
+                val arr = JSONObject(entry.rawJson).optJSONArray("songs") ?: continue
+                for (i in 0 until arr.length()) {
+                    val ref = arr.optJSONObject(i)?.optString("ref").orEmpty()
+                    if (MoonlightRefs.isSafeRef(ref)) referencedRefs.add(ref)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val localAudio = local.audioFiles.filter { MoonlightRefs.isSafeRef(it.ref) }.associateBy { it.ref }
+        val remoteAudio = remote.audioFiles.filter { MoonlightRefs.isSafeRef(it.ref) }.associateBy { it.ref }
+        val pullAudio = ArrayList<SyncAudioEntry>()
+        val pushAudio = ArrayList<SyncAudioEntry>()
+        for (ref in referencedRefs.sorted()) {
+            val l = localAudio[ref]
+            val r = remoteAudio[ref]
+            if (l == null && r != null) pullAudio.add(r)
+            else if (l != null && r == null) pushAudio.add(l)
+        }
+
         val summary = SyncPlanSummary(
+            downloadToPcCount = pullAudio.size,
+            downloadToPcBytes = pullAudio.sumOf { it.sizeBytes },
+            uploadToPeerCount = pushAudio.size,
+            uploadToPeerBytes = pushAudio.sumOf { it.sizeBytes },
             playlistPullCount = pullPlaylists.size,
             playlistPushCount = pushPlaylists.size,
             playlistDeletePcCount = deleteLocalPlaylists.size,
@@ -93,8 +133,8 @@ object SyncDiffEngine {
             peerDeviceId = remote.deviceId,
             localManifest = local,
             remoteManifest = remote,
-            pullAudio = emptyList(),
-            pushAudio = emptyList(),
+            pullAudio = pullAudio,
+            pushAudio = pushAudio,
             trashLocalAudioRefs = emptyList(),
             trashRemoteAudioRefs = emptyList(),
             pullCovers = emptyList(),

@@ -148,6 +148,7 @@ fun SettingsView(
     onStartLanSyncPairing: () -> Unit = {},
     onCancelLanSyncPairing: () -> Unit = {},
     onUnpairLanSyncDevice: (String) -> Unit = {},
+    onUpdateLanSyncDeviceName: (String) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onDownloadUpdate: (AppUpdater.ReleaseInfo) -> Unit = {},
     onInstallUpdate: (File) -> Unit = {},
@@ -911,25 +912,50 @@ fun SettingsView(
             }
 
             // Phone Sync
-            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "playlist", "connect")) {
+            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "playlist", "connect", "device", "name")) {
                 SettingsSection("Phone Sync (Android ↔ PC)") {
                     SettingSwitchRow(
                         title = "Allow phone sync over Wi-Fi",
                         subtitle = if (syncStatus.running) {
-                            "Ready on your Wi-Fi — open Moonlight on your phone to sync playlists"
+                            "Ready on your Wi-Fi — open Moonlight on your phone to auto-sync playlists and songs"
                         } else {
-                            "Keep your playlists the same on your PC and Android phone over the same Wi-Fi"
+                            "Keep your playlists and their songs in sync with your Android phone over the same Wi-Fi"
                         },
                         checked = settings.lanSyncEnabled,
                         onCheckedChange = onSetLanSyncEnabled,
                     )
 
+                    var deviceNameInput by remember(syncStatus.deviceName) { mutableStateOf(syncStatus.deviceName) }
+                    SettingRow(
+                        title = "This PC's name",
+                        subtitle = "Shown on your phone as ${syncStatus.deviceName.ifBlank { "Moonlight PC" }}",
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = deviceNameInput,
+                                onValueChange = { deviceNameInput = it.take(60) },
+                                placeholder = { Text("Moonlight PC", fontSize = 12.sp) },
+                                singleLine = true,
+                                textStyle = TextStyle(fontSize = 13.sp),
+                                modifier = Modifier.width(190.dp).trackTextInputFocus(),
+                            )
+                            if (deviceNameInput.trim().isNotEmpty() && deviceNameInput.trim() != syncStatus.deviceName) {
+                                SpotifyPillButton("Save") {
+                                    onUpdateLanSyncDeviceName(deviceNameInput.trim())
+                                }
+                            }
+                        }
+                    }
+
                     val pairing = syncStatus.pairingSession
                     SettingRow(
-                        title = "This PC (${syncStatus.deviceName.ifBlank { "Moonlight PC" }})",
+                        title = "Connect a phone",
                         subtitle = when {
                             pairing != null -> "Waiting for your phone to scan or enter the code..."
-                            syncStatus.running -> "Ready to connect a phone"
+                            syncStatus.running -> "Connect your phone once and sync runs automatically"
                             else -> "Click Connect Phone to link your Android phone"
                         },
                     ) {

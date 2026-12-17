@@ -144,6 +144,23 @@ class SyncAuthStore(
     }
 
     @Synchronized
+    fun updatePeerName(deviceId: String, deviceName: String) {
+        val clean = deviceName.trim().take(60)
+        if (clean.isEmpty()) return
+        val current = listPairedDevices()
+        var changed = false
+        val next = current.map {
+            if (it.deviceId == deviceId && it.deviceName != clean) {
+                changed = true
+                it.copy(deviceName = clean)
+            } else {
+                it
+            }
+        }
+        if (changed) writeJsonAtomic(devicesFile, next)
+    }
+
+    @Synchronized
     fun startPairingSession(
         host: String,
         port: Int,

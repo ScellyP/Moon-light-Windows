@@ -1263,6 +1263,9 @@ class DesktopAppState(
     fun updateLanSyncDeviceName(name: String) {
         scope.launch(Dispatchers.IO) {
             lanSyncManager.updateDeviceName(name)
+            withContext(Dispatchers.Main) {
+                showBanner("PC name updated to ${lanSyncManager.status.value.deviceName}")
+            }
         }
     }
 

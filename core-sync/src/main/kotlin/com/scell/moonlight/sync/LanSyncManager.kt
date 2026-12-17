@@ -117,8 +117,15 @@ class LanSyncManager(
 
     @Synchronized
     fun updateDeviceName(name: String) {
-        authStore.updateDeviceName(name)
-        refreshStatus()
+        val updated = authStore.updateDeviceName(name)
+        val srv = server
+        val mat = certMaterial
+        if (srv != null && mat != null) {
+            val mdnsOk = mdns.start(updated, srv.actualPort, mat.certSha256)
+            refreshStatus(mdnsActive = mdnsOk, lastMessage = "PC name updated to ${updated.deviceName}")
+        } else {
+            refreshStatus(lastMessage = "PC name updated to ${updated.deviceName}")
+        }
     }
 
     @Synchronized
