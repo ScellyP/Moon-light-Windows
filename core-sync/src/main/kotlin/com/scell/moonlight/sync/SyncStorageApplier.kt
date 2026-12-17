@@ -1,37 +1,26 @@
 package com.scell.moonlight.sync
 
-import com.scell.moonlight.library.MoonlightRefs
-import com.scell.moonlight.library.SettingsMirror
-import com.scell.moonlight.library.SongEdits
 import com.scell.moonlight.library.SongLibrary
-import com.scell.moonlight.library.SongMemory
 import com.scell.moonlight.network.PodcastStore
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
 /**
- * Safety-hardened storage applier for incoming sync files & metadata:
- * - Enforces canonical ref traversal checks and allowed directory roots
- * - Streams uploads into .sync-staging/ with SHA-256 verification before atomic move
- * - Takes pre-sync metadata snapshots into .sync-backup/
- * - Moves deleted audio files to .sync-trash/ instead of permanent delete
+ * Safety-hardened storage applier for playlist JSON sync:
+ * - Validates incoming playlist JSONs via [SongLibrary.sanitize] (ID regex + safe ref checks)
+ * - Preserves incoming `updatedAt` timestamps so subsequent diffs stay accurate
+ * - Snapshots overwritten playlists into .sync-backup/ before applying changes
+ * - Soft-deletes playlists into playlists/.deleted/ tombstones
  */
 class SyncStorageApplier(
     private val libraryRoot: File,
-    private val podcastStore: PodcastStore? = null,
+    @Suppress("unused") private val podcastStore: PodcastStore? = null,
 ) {
     companion object {
-        private val ALLOWED_AUDIO_ROOTS = setOf("Songs", "Audio", "ChapterSources", "Podcasts")
-        private val COVER_NAME_RE = Regex("^[a-zA-Z0-9._-]{1,120}\\.(jpg|jpeg|png|webp)$", RegexOption.IGNORE_CASE)
+        private val ID_RE = Regex("^[a-z0-9][a-z0-9-]{0,79}$")
         private const val MAX_SNAPSHOTS = 10
     }
 
@@ -39,108 +28,61 @@ class SyncStorageApplier(
     private val backupDir = File(libraryRoot, ".sync-backup")
     private val trashDir = File(libraryRoot, ".sync-trash")
 
-    fun resolveSafeAudioFile(ref: String): File? {
-        if (!MoonlightRefs.isSafeRef(ref)) return null
-        val top = ref.substringBefore('/')
-        if (top !in ALLOWED_AUDIO_ROOTS) return null
-        val ext = ref.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (ext !in MoonlightRefs.AUDIO_EXTENSIONS) return null
-        val rootSub = File(libraryRoot, top)
-        val resolved = MoonlightRefs.refToFile(libraryRoot, ref) ?: return null
-        val rootCanon = try { rootSub.canonicalFile } catch (_: Exception) { rootSub.absoluteFile }
-        val fileCanon = try { resolved.canonicalFile } catch (_: Exception) { resolved.absoluteFile }
-        if (!fileCanon.path.startsWith(rootCanon.path + File.separator)) return null
-        return fileCanon
-    }
-
-    fun resolveSafeCoverFile(fileName: String): File? {
-        if (!COVER_NAME_RE.matches(fileName)) return null
-        val coversDir = File(libraryRoot, "playlist-covers")
-        val target = File(coversDir, fileName)
-        val rootCanon = try { coversDir.canonicalFile } catch (_: Exception) { coversDir.absoluteFile }
+    fun resolveSafePlaylistFile(id: String): File? {
+        if (!ID_RE.matches(id)) return null
+        val playlistsDir = File(libraryRoot, "playlists")
+        val target = File(playlistsDir, "$id.json")
+        val rootCanon = try { playlistsDir.canonicalFile } catch (_: Exception) { playlistsDir.absoluteFile }
         val fileCanon = try { target.canonicalFile } catch (_: Exception) { target.absoluteFile }
         if (!fileCanon.path.startsWith(rootCanon.path + File.separator)) return null
         return fileCanon
     }
 
-    fun stageAndInstallAudio(
-        ref: String,
-        input: InputStream,
-        expectedSha256: String?,
-        expectedSize: Long?,
-    ): Result<SyncUploadResult> {
-        val target = resolveSafeAudioFile(ref)
-            ?: return Result.failure(IllegalArgumentException("Unsafe or unsupported audio ref: $ref"))
-        return stageAndInstall(
-            target = target,
-            ref = ref,
-            input = input,
-            maxBytes = SyncProtocol.MAX_AUDIO_FILE_BYTES,
-            expectedSha256 = expectedSha256,
-            expectedSize = expectedSize,
-        )
-    }
-
-    fun stageAndInstallCover(
-        fileName: String,
-        input: InputStream,
-        expectedSha256: String?,
-    ): Result<SyncUploadResult> {
-        val target = resolveSafeCoverFile(fileName)
-            ?: return Result.failure(IllegalArgumentException("Unsafe cover filename: $fileName"))
-        return stageAndInstall(
-            target = target,
-            ref = "playlist-covers/$fileName",
-            input = input,
-            maxBytes = SyncProtocol.MAX_COVER_BYTES,
-            expectedSha256 = expectedSha256,
-            expectedSize = null,
-        )
-    }
-
-    private fun stageAndInstall(
-        target: File,
-        ref: String,
-        input: InputStream,
-        maxBytes: Long,
-        expectedSha256: String?,
-        expectedSize: Long?,
-    ): Result<SyncUploadResult> {
-        stagingDir.mkdirs()
-        val part = File(stagingDir, "${UUID.randomUUID()}.part")
+    fun readPlaylistJson(id: String): String? {
+        val file = resolveSafePlaylistFile(id) ?: return null
+        if (!file.isFile || file.length() !in 1..SyncProtocol.MAX_PLAYLIST_JSON_BYTES) return null
         return try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            var total = 0L
-            val buf = ByteArray(64 * 1024)
-            part.outputStream().buffered().use { out ->
-                while (true) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    total += read
-                    if (total > maxBytes) {
-                        throw IllegalStateException("Upload exceeded max allowed size ($maxBytes bytes)")
-                    }
-                    digest.update(buf, 0, read)
-                    out.write(buf, 0, read)
-                }
-            }
-            if (expectedSize != null && expectedSize > 0L && total != expectedSize) {
-                throw IllegalStateException("Size mismatch for $ref: expected $expectedSize, got $total")
-            }
-            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!expectedSha256.isNullOrBlank() && !SyncAuthStore.constantTimeEqualsHex(expectedSha256, actualSha)) {
-                throw IllegalStateException("SHA-256 mismatch for $ref")
-            }
+            val raw = file.readText(Charsets.UTF_8)
+            val obj = JSONObject(raw)
+            if (obj.optString("id") == id && obj.optString("format") == SongLibrary.FORMAT) raw else null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
-            target.parentFile?.mkdirs()
-            try {
-                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: Exception) {
-                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    @Synchronized
+    fun saveSinglePlaylistJson(rawJson: String): Result<SyncPlaylistEntry> {
+        val bytes = rawJson.toByteArray(Charsets.UTF_8).size
+        if (bytes <= 0 || bytes > SyncProtocol.MAX_PLAYLIST_JSON_BYTES) {
+            return Result.failure(IllegalArgumentException("Playlist JSON size out of bounds"))
+        }
+        return try {
+            val obj = JSONObject(rawJson)
+            val id = obj.optString("id")
+            if (!ID_RE.matches(id)) {
+                return Result.failure(IllegalArgumentException("Invalid playlist id"))
             }
-            Result.success(SyncUploadResult(ref = ref, sizeBytes = total, sha256 = actualSha, verified = true))
+            snapshotMetadata()
+            val library = SongLibrary(libraryRoot)
+            if (!library.save(obj, overwrite = true, preserveUpdatedAt = true)) {
+                return Result.failure(IllegalArgumentException("Invalid playlist JSON payload"))
+            }
+            val savedRaw = readPlaylistJson(id) ?: obj.toString(2)
+            val savedObj = JSONObject(savedRaw)
+            val updatedIso = savedObj.optString("updatedAt")
+            val updatedMs = SyncManifestBuilder.parseIsoTimestampMs(updatedIso)
+                .takeIf { it > 0L } ?: (resolveSafePlaylistFile(id)?.lastModified() ?: System.currentTimeMillis())
+            Result.success(
+                SyncPlaylistEntry(
+                    id = id,
+                    name = savedObj.optString("name"),
+                    updatedAtMs = updatedMs,
+                    updatedAtIso = updatedIso,
+                    sha256 = SyncAuthStore.sha256Hex(savedRaw),
+                    rawJson = savedRaw,
+                ),
+            )
         } catch (e: Exception) {
-            part.delete()
             Result.failure(e)
         }
     }
@@ -150,15 +92,6 @@ class SyncStorageApplier(
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
         val snap = File(backupDir, stamp)
         snap.mkdirs()
-        for (name in listOf("favorites.txt", "recents.txt", "song-edits.json", SettingsMirror.FILE_NAME)) {
-            val f = File(libraryRoot, name)
-            if (f.isFile) {
-                try {
-                    f.copyTo(File(snap, name), overwrite = true)
-                } catch (_: Exception) {
-                }
-            }
-        }
         val plDir = File(libraryRoot, "playlists")
         if (plDir.isDirectory) {
             val outPl = File(snap, "playlists").apply { mkdirs() }
@@ -176,109 +109,33 @@ class SyncStorageApplier(
     }
 
     @Synchronized
-    fun trashAudioFile(ref: String): Boolean {
-        val source = resolveSafeAudioFile(ref) ?: return false
-        if (!source.isFile) return false
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val dest = MoonlightRefs.refToFile(File(trashDir, stamp), ref) ?: return false
-        dest.parentFile?.mkdirs()
-        return try {
-            Files.move(source.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    @Synchronized
     fun applyMetadata(req: SyncMetadataApplyRequest): SyncMetadataApplyResponse {
+        if (req.playlists.isEmpty() && req.deletedPlaylistIds.isEmpty()) {
+            cleanupMaintenance()
+            return SyncMetadataApplyResponse()
+        }
+
         val snap = snapshotMetadata()
         val library = SongLibrary(libraryRoot)
+        val playlistsDir = File(libraryRoot, "playlists")
 
         var appliedPl = 0
         for (entry in req.playlists) {
             if (entry.rawJson.toByteArray(Charsets.UTF_8).size > SyncProtocol.MAX_PLAYLIST_JSON_BYTES) continue
             try {
                 val obj = JSONObject(entry.rawJson)
-                if (library.save(obj, overwrite = true)) appliedPl++
+                if (entry.id.isNotBlank() && obj.optString("id") != entry.id) continue
+                if (library.save(obj, overwrite = true, preserveUpdatedAt = true)) appliedPl++
             } catch (_: Exception) {
             }
         }
 
         var deletedPl = 0
         for (del in req.deletedPlaylistIds) {
-            if (library.softDeleteById(del.id)) deletedPl++
-        }
-
-        if (req.likes != null || req.recents != null) {
-            val memory = SongMemory(libraryRoot).apply { load() }
-            val likeRows = (req.likes ?: memory.likedRefs.value.map { ref ->
-                val d = memory.detailsFor(ref)
-                SyncLikeEntry(
-                    ref = ref,
-                    likedAtMs = memory.likedAtMs(ref).takeIf { it > 0L } ?: d?.t ?: 0L,
-                    title = d?.title.orEmpty(),
-                    artist = d?.artist.orEmpty(),
-                    album = d?.album.orEmpty(),
-                    playlist = d?.playlist.orEmpty(),
-                    length = d?.length.orEmpty(),
-                )
-            }).map {
-                it.ref to SongMemory.Row(it.likedAtMs, it.title, it.artist, it.album, it.playlist, it.length)
-            }
-            val recentRows = (req.recents ?: memory.recentRefs.value.map { ref ->
-                val d = memory.detailsFor(ref)
-                SyncRecentEntry(
-                    ref = ref,
-                    playedAtMs = memory.lastPlayedAt(ref).takeIf { it > 0L } ?: d?.t ?: 0L,
-                    title = d?.title.orEmpty(),
-                    artist = d?.artist.orEmpty(),
-                    album = d?.album.orEmpty(),
-                    playlist = d?.playlist.orEmpty(),
-                    length = d?.length.orEmpty(),
-                )
-            }).map {
-                it.ref to SongMemory.Row(it.playedAtMs, it.title, it.artist, it.album, it.playlist, it.length)
-            }
-            memory.replaceFromSync(likeRows, recentRows)
-        }
-
-        req.songEdits?.let { entries ->
-            val edits = SongEdits(File(libraryRoot, "song-edits.json"))
-            val map = LinkedHashMap<String, SongEdits.Edit>()
-            for (e in entries) {
-                map[e.key] = SongEdits.Edit(title = e.title, artist = e.artist, album = e.album)
-            }
-            edits.replaceAll(map)
-        }
-
-        req.settingsJson?.let { raw ->
-            if (raw.toByteArray(Charsets.UTF_8).size <= SyncProtocol.MAX_METADATA_JSON_BYTES) {
-                writeSanitizedComposeSettings(raw)
-            }
-        }
-
-        req.podcastChannels?.let { channels ->
-            val store = podcastStore ?: return@let
-            for (ch in channels) {
-                val progMap = ch.progress.associate { it.videoId to (it.positionSec to it.finished) }
-                store.mergeFromSync(
-                    incomingId = ch.id,
-                    incomingName = ch.name,
-                    auto = ch.auto,
-                    wifiOnly = ch.wifiOnly,
-                    keep = ch.keep,
-                    speed = ch.speed,
-                    seen = ch.seen,
-                    listened = ch.listened,
-                    episodeProgress = progMap,
-                )
-            }
-        }
-
-        var trashed = 0
-        for (ref in req.deleteAudioRefs) {
-            if (trashAudioFile(ref)) trashed++
+            if (!ID_RE.matches(del.id)) continue
+            val hadPlaylist = File(playlistsDir, "${del.id}.json").exists() ||
+                File(playlistsDir, "${del.id}.json.bak").exists()
+            if (hadPlaylist && library.softDeleteById(del.id)) deletedPl++
         }
 
         cleanupMaintenance()
@@ -286,7 +143,7 @@ class SyncStorageApplier(
         return SyncMetadataApplyResponse(
             appliedPlaylists = appliedPl,
             deletedPlaylists = deletedPl,
-            trashedAudioFiles = trashed,
+            trashedAudioFiles = 0,
             snapshotDir = snap.name,
         )
     }
@@ -299,27 +156,6 @@ class SyncStorageApplier(
         val trashCutoff = nowMs - SyncProtocol.TRASH_RETENTION_DAYS * 24L * 3600L * 1000L
         trashDir.listFiles()?.forEach { d ->
             if (d.isDirectory && d.lastModified() < trashCutoff) d.deleteRecursively()
-        }
-    }
-
-    private fun writeSanitizedComposeSettings(raw: String) {
-        try {
-            val root = JSONObject(raw)
-            val arr = root.optJSONArray("settings")
-            if (arr != null) {
-                val filtered = JSONArray()
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val key = item.optString("k")
-                    if (key.isNotBlank() && !SettingsMirror.isPrivateKey(key)) filtered.put(item)
-                }
-                root.put("settings", filtered)
-            }
-            val target = File(libraryRoot, SettingsMirror.FILE_NAME)
-            val tmp = File(libraryRoot, ".${SettingsMirror.FILE_NAME}.sync.tmp")
-            tmp.writeText(root.toString(2), Charsets.UTF_8)
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: Exception) {
         }
     }
 

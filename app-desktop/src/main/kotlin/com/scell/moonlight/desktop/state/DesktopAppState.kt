@@ -134,13 +134,10 @@ class DesktopAppState(
     private val lanSyncManager = LanSyncManager(
         libraryRoot = File(settings.value.libraryRoot),
         syncDir = File(appDataDir, "sync"),
-        podcastStore = podcastStore,
         port = settings.value.lanSyncPort,
         onLibraryChanged = {
             scope.launch {
-                withContext(Dispatchers.IO) {
-                    songMemory.reload()
-                }
+                refreshPlaylistsOnly()
                 rescanLibrary()
             }
         },

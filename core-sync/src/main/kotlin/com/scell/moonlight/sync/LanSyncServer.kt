@@ -9,30 +9,27 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.applicationEnvironment
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.engine.sslConnector
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.request.receive
-import io.ktor.server.request.receiveChannel
-import io.ktor.server.response.header
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondFile
-import io.ktor.server.response.respondOutputStream
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
-import io.ktor.server.engine.sslConnector
-import io.ktor.utils.io.jvm.javaio.toInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * TLS-only (HTTPS) Ktor Netty LAN sync server.
- * All library/file endpoints enforce constant-time Bearer token auth and canonical path validation.
+ * TLS-only (HTTPS) Ktor Netty LAN sync server for sharing playlist JSON files (`playlists/<id>.json`
+ * and `.deleted` tombstones).
+ * All sync endpoints enforce constant-time Bearer token auth and canonical ID validation.
  */
 class LanSyncServer(
     private val authStore: SyncAuthStore,
@@ -50,6 +47,12 @@ class LanSyncServer(
         val device: SyncDeviceInfo,
         val pairingActive: Boolean,
         val certSha256: String,
+    )
+
+    @Serializable
+    data class PlaylistsResponse(
+        val playlists: List<SyncPlaylistEntry> = emptyList(),
+        val deletedPlaylists: List<SyncDeletedPlaylist> = emptyList(),
     )
 
     @Serializable
@@ -124,90 +127,74 @@ class LanSyncServer(
                         val manifest = withContext(Dispatchers.IO) {
                             manifestBuilder.build(authStore.getOrCreateIdentity())
                         }
-                        onSyncActivity("Manifest requested by ${peer.deviceName}")
+                        onSyncActivity("Shared ${manifest.playlists.size} playlist(s) with ${peer.deviceName}")
                         call.respond(HttpStatusCode.OK, manifest)
                     } finally {
                         activeConnections.decrementAndGet()
                     }
                 }
 
-                get("/api/v1/file") {
-                    requirePeer(call) ?: return@get
-                    val ref = call.request.queryParameters["ref"]
-                    val file = ref?.let(storageApplier::resolveSafeAudioFile)
-                    if (file == null || !file.isFile) {
-                        call.respond(HttpStatusCode.NotFound, ErrorResponse("File not found"))
-                        return@get
-                    }
+                get("/api/v1/playlists") {
+                    val peer = requirePeer(call) ?: return@get
                     activeConnections.incrementAndGet()
                     try {
-                        val size = file.length()
-                        val etag = "${size.toString(16)}-${file.lastModified().toString(16)}" // cheap validator; hashing the whole file per request stalled large downloads
-                        call.response.header(HttpHeaders.AcceptRanges, "bytes")
-                        call.response.header(HttpHeaders.ETag, "\"$etag\"")
+                        val manifest = withContext(Dispatchers.IO) {
+                            manifestBuilder.build(authStore.getOrCreateIdentity())
+                        }
+                        onSyncActivity("Shared ${manifest.playlists.size} playlist(s) with ${peer.deviceName}")
+                        call.respond(
+                            HttpStatusCode.OK,
+                            PlaylistsResponse(
+                                playlists = manifest.playlists,
+                                deletedPlaylists = manifest.deletedPlaylists,
+                            ),
+                        )
+                    } finally {
+                        activeConnections.decrementAndGet()
+                    }
+                }
 
-                        val rangeHeader = call.request.headers[HttpHeaders.Range]
-                        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
-                            val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
-                            val start = spec.substringBefore('-').toLongOrNull() ?: 0L
-                            val endParsed = spec.substringAfter('-', "").toLongOrNull()
-                            val end = (endParsed ?: (size - 1L)).coerceAtMost(size - 1L)
-                            if (start < 0L || start >= size || end < start) {
-                                call.response.header(HttpHeaders.ContentRange, "bytes */$size")
-                                call.respond(HttpStatusCode.RequestedRangeNotSatisfiable)
-                                return@get
-                            }
-                            val length = end - start + 1L
-                            call.response.header(HttpHeaders.ContentRange, "bytes $start-$end/$size")
-                            call.response.header(HttpHeaders.ContentLength, length.toString())
-                            call.respondOutputStream(
-                                contentType = ContentType.Application.OctetStream,
-                                status = HttpStatusCode.PartialContent,
-                            ) {
-                                withContext(Dispatchers.IO) {
-                                    RandomAccessFile(file, "r").use { raf ->
-                                        raf.seek(start)
-                                        val buf = ByteArray(64 * 1024)
-                                        var remaining = length
-                                        while (remaining > 0L) {
-                                            val toRead = minOf(buf.size.toLong(), remaining).toInt()
-                                            val n = raf.read(buf, 0, toRead)
-                                            if (n <= 0) break
-                                            write(buf, 0, n)
-                                            remaining -= n
-                                        }
-                                    }
-                                }
-                            }
+                get("/api/v1/playlist") {
+                    val peer = requirePeer(call) ?: return@get
+                    val id = call.request.queryParameters["id"].orEmpty()
+                    activeConnections.incrementAndGet()
+                    try {
+                        val raw = withContext(Dispatchers.IO) {
+                            storageApplier.readPlaylistJson(id)
+                        }
+                        if (raw == null) {
+                            call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist not found"))
                         } else {
-                            call.respondFile(file)
+                            onSyncActivity("Sent playlist $id.json to ${peer.deviceName}")
+                            call.respondText(raw, ContentType.Application.Json, HttpStatusCode.OK)
                         }
                     } finally {
                         activeConnections.decrementAndGet()
                     }
                 }
 
-                post("/api/v1/file") {
+                post("/api/v1/playlist") {
                     val peer = requirePeer(call) ?: return@post
-                    val ref = call.request.queryParameters["ref"].orEmpty()
-                    val expectedSha = call.request.queryParameters["sha256"]
-                    val expectedSize = call.request.queryParameters["size"]?.toLongOrNull()
+                    val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                    if (declared != null && declared > SyncProtocol.MAX_PLAYLIST_JSON_BYTES) {
+                        call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("Playlist JSON too large"))
+                        return@post
+                    }
                     activeConnections.incrementAndGet()
                     try {
-                        val channel = call.receiveChannel()
+                        val body = call.receiveText()
                         val res = withContext(Dispatchers.IO) {
-                            channel.toInputStream().use { input ->
-                                storageApplier.stageAndInstallAudio(ref, input, expectedSha, expectedSize)
-                            }
+                            storageApplier.saveSinglePlaylistJson(body)
                         }
                         res.fold(
-                            onSuccess = { uploaded ->
-                                onSyncActivity("Received ${ref.substringAfterLast('/')} from ${peer.deviceName}")
+                            onSuccess = { entry ->
+                                authStore.markSynced(peer.deviceId)
                                 onLibraryChanged()
-                                call.respond(HttpStatusCode.OK, uploaded)
+                                onSyncActivity("Received playlist ${entry.id}.json from ${peer.deviceName}")
+                                call.respond(HttpStatusCode.OK, entry)
                             },
                             onFailure = { err ->
-                                call.respond(HttpStatusCode.BadRequest, ErrorResponse(err.message ?: "Upload failed"))
+                                call.respond(HttpStatusCode.BadRequest, ErrorResponse(err.message ?: "Invalid playlist JSON"))
                             },
                         )
                     } finally {
@@ -215,41 +202,24 @@ class LanSyncServer(
                     }
                 }
 
+                get("/api/v1/file") {
+                    requirePeer(call) ?: return@get
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist JSON sync only; file transfers are disabled"))
+                }
+
+                post("/api/v1/file") {
+                    requirePeer(call) ?: return@post
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist JSON sync only; file transfers are disabled"))
+                }
+
                 get("/api/v1/cover") {
                     requirePeer(call) ?: return@get
-                    val name = call.request.queryParameters["fileName"]
-                    val file = name?.let(storageApplier::resolveSafeCoverFile)
-                    if (file == null || !file.isFile) {
-                        call.respond(HttpStatusCode.NotFound, ErrorResponse("Cover not found"))
-                        return@get
-                    }
-                    call.respondFile(file)
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist JSON sync only; cover transfers are disabled"))
                 }
 
                 post("/api/v1/cover") {
                     requirePeer(call) ?: return@post
-                    val name = call.request.queryParameters["fileName"].orEmpty()
-                    val expectedSha = call.request.queryParameters["sha256"]
-                    val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                    if (declared != null && declared > SyncProtocol.MAX_COVER_BYTES) {
-                        call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("Cover too large"))
-                        return@post
-                    }
-                    val channel = call.receiveChannel()
-                    val res = withContext(Dispatchers.IO) {
-                        channel.toInputStream().use { input ->
-                            storageApplier.stageAndInstallCover(name, input, expectedSha)
-                        }
-                    }
-                    res.fold(
-                        onSuccess = { uploaded ->
-                            onLibraryChanged()
-                            call.respond(HttpStatusCode.OK, uploaded)
-                        },
-                        onFailure = { err ->
-                            call.respond(HttpStatusCode.BadRequest, ErrorResponse(err.message ?: "Cover upload failed"))
-                        },
-                    )
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist JSON sync only; cover transfers are disabled"))
                 }
 
                 post("/api/v1/metadata") {
@@ -257,28 +227,43 @@ class LanSyncServer(
                     val req = try {
                         call.receive<SyncMetadataApplyRequest>()
                     } catch (_: Exception) {
-                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid metadata payload"))
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid playlist sync payload"))
                         return@post
                     }
-                    val response = withContext(Dispatchers.IO) {
-                        storageApplier.applyMetadata(req)
+                    activeConnections.incrementAndGet()
+                    try {
+                        val response = withContext(Dispatchers.IO) {
+                            storageApplier.applyMetadata(req)
+                        }
+                        authStore.markSynced(peer.deviceId)
+                        if (response.appliedPlaylists > 0 || response.deletedPlaylists > 0) {
+                            onLibraryChanged()
+                        }
+                        onSyncActivity(
+                            "Synced playlists with ${peer.deviceName} " +
+                                "(${response.appliedPlaylists} updated, ${response.deletedPlaylists} deleted)",
+                        )
+                        call.respond(HttpStatusCode.OK, response)
+                    } finally {
+                        activeConnections.decrementAndGet()
                     }
-                    authStore.markSynced(peer.deviceId)
-                    onLibraryChanged()
-                    onSyncActivity("Synced metadata with ${peer.deviceName}")
-                    call.respond(HttpStatusCode.OK, response)
                 }
 
                 post("/api/v1/baseline") {
                     val peer = requirePeer(call) ?: return@post
-                    val current = withContext(Dispatchers.IO) {
-                        val manifest = manifestBuilder.build(authStore.getOrCreateIdentity())
-                        stateStore.saveBaseline(manifest, peer.deviceId)
-                        authStore.markSynced(peer.deviceId)
-                        manifest
+                    activeConnections.incrementAndGet()
+                    try {
+                        val current = withContext(Dispatchers.IO) {
+                            val manifest = manifestBuilder.build(authStore.getOrCreateIdentity())
+                            stateStore.saveBaseline(manifest, peer.deviceId)
+                            authStore.markSynced(peer.deviceId)
+                            manifest
+                        }
+                        onSyncActivity("Completed playlist sync with ${peer.deviceName}")
+                        call.respond(HttpStatusCode.OK, mapOf("savedAtMs" to current.generatedAtMs))
+                    } finally {
+                        activeConnections.decrementAndGet()
                     }
-                    onSyncActivity("Completed sync with ${peer.deviceName}")
-                    call.respond(HttpStatusCode.OK, mapOf("savedAtMs" to current.generatedAtMs))
                 }
             }
         }

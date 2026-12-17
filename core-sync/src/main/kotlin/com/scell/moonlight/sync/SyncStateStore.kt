@@ -31,10 +31,7 @@ class SyncStateStore(
         all[peerDeviceId] = SyncDeviceBaseline(
             deviceId = peerDeviceId,
             lastSyncAtMs = syncedAtMs,
-            audioHashesByRef = manifest.audioFiles.associate { it.ref to it.sha256 },
             playlistHashesById = manifest.playlists.associate { it.id to it.sha256 },
-            coverHashesByFile = manifest.playlistCovers.associate { it.fileName to it.sha256 },
-            editKeys = manifest.songEdits.associate { it.key to editSignature(it) },
         )
         writeAll(all)
     }

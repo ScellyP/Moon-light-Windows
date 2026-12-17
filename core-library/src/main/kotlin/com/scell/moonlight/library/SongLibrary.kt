@@ -199,12 +199,13 @@ class SongLibrary(
         return map
     }
 
-    fun sanitize(raw: JSONObject): JSONObject? {
+    fun sanitize(raw: JSONObject, preserveUpdatedAt: Boolean = false): JSONObject? {
         val id = raw.optString("id")
         val name = raw.optString("name").trim().take(60)
         if (!validId(id) || name.isEmpty()) return null
         val source = raw.optString("source").let { if (it == "folder" || it == "curated") it else "user" }
         val now = nowIso()
+        val incomingUpdatedAt = raw.optString("updatedAt").takeIf { preserveUpdatedAt && it.isNotBlank() }
         val clean = JSONObject()
         clean.put("format", FORMAT)
         clean.put("version", VERSION)
@@ -228,7 +229,7 @@ class SongLibrary(
             },
         )
         clean.put("createdAt", raw.optString("createdAt").ifBlank { now })
-        clean.put("updatedAt", now)
+        clean.put("updatedAt", incomingUpdatedAt ?: now)
 
         val songs = JSONArray()
         val seen = HashSet<String>()
@@ -328,8 +329,8 @@ class SongLibrary(
     }
 
     @Synchronized
-    fun save(manifest: JSONObject, overwrite: Boolean): Boolean {
-        val clean = sanitize(manifest) ?: return false
+    fun save(manifest: JSONObject, overwrite: Boolean, preserveUpdatedAt: Boolean = false): Boolean {
+        val clean = sanitize(manifest, preserveUpdatedAt = preserveUpdatedAt) ?: return false
         val id = clean.getString("id")
         return try {
             playlistsDir.mkdirs()
@@ -339,10 +340,20 @@ class SongLibrary(
                 if (parse(target) != null) target.copyTo(File(playlistsDir, "$id.json.bak"), overwrite = true)
             }
             val tmp = File(playlistsDir, "$id.json.tmp")
-            tmp.writeText(clean.toString(2), Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(clean.toString(2), Charsets.UTF_8)
-                tmp.delete()
+            val text = clean.toString(2)
+            tmp.writeText(text, Charsets.UTF_8)
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: Exception) {
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    target.writeText(text, Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
             true
         } catch (_: Exception) {

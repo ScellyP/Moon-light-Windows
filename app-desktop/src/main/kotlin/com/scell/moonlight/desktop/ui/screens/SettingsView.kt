@@ -911,15 +911,15 @@ fun SettingsView(
             }
 
             // LAN Sync (TLS 1.3 + mDNS)
-            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "tls")) {
+            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "tls", "playlist", "json")) {
                 SettingsSection("LAN Sync (Android ↔ PC)") {
                     SettingSwitchRow(
                         title = "Enable LAN Sync server",
                         subtitle = if (syncStatus.running) {
                             val hosts = syncStatus.hostAddresses.joinToString(", ").ifBlank { "127.0.0.1" }
-                            "HTTPS/TLS active on $hosts:${syncStatus.port}" + if (syncStatus.mdnsActive) " (mDNS advertised)" else ""
+                            "HTTPS/TLS playlist JSON sync active on $hosts:${syncStatus.port}" + if (syncStatus.mdnsActive) " (mDNS advertised)" else ""
                         } else {
-                            "Encrypted HTTPS + mDNS sync over local Wi-Fi with SHA-256 verification and .sync-trash protection"
+                            "Encrypted HTTPS + mDNS sync for playlist JSON files (playlists/*.json) over local Wi-Fi"
                         },
                         checked = settings.lanSyncEnabled,
                         onCheckedChange = onSetLanSyncEnabled,
