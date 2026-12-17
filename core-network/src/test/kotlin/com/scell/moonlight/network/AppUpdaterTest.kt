@@ -1,5 +1,9 @@
 package com.scell.moonlight.network
 
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -42,5 +46,41 @@ class AppUpdaterTest {
         assertNotNull(info.asset)
         assertEquals("Moonlight-2.1.0.msi", info.asset!!.name)
         assertEquals("abcdef0123456789", info.asset!!.sha256)
+    }
+
+    @Test
+    fun downloadAndVerifyFollowsRedirectsAndVerifiesSha256() {
+        val payload = "moonlight-installer-payload-12345".toByteArray()
+        val sha = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        server.createContext("/redirect") { ex ->
+            ex.responseHeaders.add("Location", "http://127.0.0.1:$port/asset.msi?token=abc%3D123")
+            ex.sendResponseHeaders(302, -1)
+            ex.close()
+        }
+        server.createContext("/asset.msi") { ex ->
+            assertEquals("token=abc%3D123", ex.requestURI.rawQuery)
+            ex.sendResponseHeaders(200, payload.size.toLong())
+            ex.responseBody.use { it.write(payload) }
+        }
+        server.start()
+        val dir = Files.createTempDirectory("moonlight-updater-test-").toFile()
+        try {
+            val asset = AppUpdater.ReleaseAsset(
+                name = "Moonlight-2.1.1.msi",
+                downloadUrl = "http://127.0.0.1:$port/redirect",
+                size = payload.size.toLong(),
+                sha256 = sha,
+            )
+            val res = AppUpdater.downloadAndVerify(asset, dir)
+            assertTrue(res.isSuccess, res.exceptionOrNull()?.message ?: "failed")
+            val downloaded = res.getOrThrow()
+            assertTrue(downloaded.isFile)
+            assertEquals(payload.toList(), downloaded.readBytes().toList())
+        } finally {
+            server.stop(0)
+            dir.deleteRecursively()
+        }
     }
 }

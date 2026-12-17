@@ -3,9 +3,18 @@ package com.scell.moonlight.network
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
 import java.net.URI
+import java.net.URL
 import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * GitHub Releases updater checking ScellyP/Moon-light-Windows releases, comparing semver tags,
@@ -14,6 +23,8 @@ import java.security.MessageDigest
 object AppUpdater {
     const val DEFAULT_REPO = "ScellyP/Moon-light-Windows"
     private val SEMVER_RE = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)")
+    private const val MAX_REDIRECTS = 5
+    private const val PER_ADDRESS_CONNECT_TIMEOUT_MS = 5_000
 
     data class ReleaseAsset(
         val name: String,
@@ -125,13 +136,15 @@ object AppUpdater {
     fun checkLatest(repo: String = DEFAULT_REPO): Result<ReleaseInfo?> {
         val url = "https://api.github.com/repos/$repo/releases/latest"
         return try {
-            val conn = (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 12_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "Moonlight-Updater")
-            }
+            val conn = openFollowingRedirects(
+                initialUrl = url,
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 12_000,
+                headers = mapOf(
+                    "Accept" to "application/vnd.github+json",
+                    "User-Agent" to "Moonlight-Updater",
+                ),
+            )
             try {
                 val code = conn.responseCode
                 if (code == 404) return Result.success(null)
@@ -155,12 +168,12 @@ object AppUpdater {
             destDir.mkdirs()
             val outFile = File(destDir, asset.name)
             val part = File(destDir, "${asset.name}.part")
-            val conn = (URI.create(asset.downloadUrl).toURL().openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 60_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Moonlight-Updater")
-            }
+            val conn = openFollowingRedirects(
+                initialUrl = asset.downloadUrl,
+                connectTimeoutMs = 15_000,
+                readTimeoutMs = 60_000,
+                headers = mapOf("User-Agent" to "Moonlight-Updater"),
+            )
             try {
                 if (conn.responseCode !in 200..299) {
                     return Result.failure(IllegalStateException("Download failed: HTTP ${conn.responseCode}"))
@@ -204,5 +217,133 @@ object AppUpdater {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * Follows redirects manually and connects across all resolved IPs (IPv4 before IPv6)
+     * so a single blackholed CDN/NAT64 IP does not exhaust the connect timeout.
+     */
+    internal fun openFollowingRedirects(
+        initialUrl: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpURLConnection {
+        var current = URI.create(initialUrl).toURL()
+        for (hop in 0..MAX_REDIRECTS) {
+            val conn = openTryingAllAddresses(current, connectTimeoutMs, readTimeoutMs, headers)
+            val code = conn.responseCode
+            if (code in setOf(301, 302, 303, 307, 308)) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IOException("Redirect HTTP $code without Location header")
+                }
+                val next = URI(current.toString()).resolve(location).toURL()
+                if (next.protocol !in setOf("https", "http")) {
+                    throw IOException("Unsupported redirect protocol: ${next.protocol}")
+                }
+                current = next
+                continue
+            }
+            return conn
+        }
+        throw IOException("Too many redirects ($MAX_REDIRECTS)")
+    }
+
+    private fun openTryingAllAddresses(
+        url: URL,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        headers: Map<String, String>,
+    ): HttpURLConnection {
+        val resolved = try {
+            InetAddress.getAllByName(url.host)
+                .sortedBy { if (it is Inet4Address) 0 else 1 }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (resolved.size <= 1 || !url.protocol.equals("https", ignoreCase = true)) {
+            return configureConnection(url, null, connectTimeoutMs, readTimeoutMs, headers).also {
+                it.connect()
+            }
+        }
+
+        val perAttemptTimeout = minOf(connectTimeoutMs, PER_ADDRESS_CONNECT_TIMEOUT_MS).coerceAtLeast(1_500)
+        var lastError: IOException? = null
+        for (addr in resolved) {
+            val conn = configureConnection(url, addr, perAttemptTimeout, readTimeoutMs, headers)
+            try {
+                conn.connect()
+                return conn
+            } catch (e: IOException) {
+                conn.disconnect()
+                lastError = e
+            }
+        }
+        throw lastError ?: IOException("Failed to connect to ${url.host}")
+    }
+
+    private fun configureConnection(
+        url: URL,
+        pinnedAddress: InetAddress?,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        headers: Map<String, String>,
+    ): HttpURLConnection {
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            instanceFollowRedirects = false
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        if (conn is HttpsURLConnection && pinnedAddress != null) {
+            val defaultFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
+            conn.sslSocketFactory = PinnedAddressSslSocketFactory(pinnedAddress, defaultFactory)
+        }
+        return conn
+    }
+
+    private class PinnedAddressSocket(
+        private val pinnedAddress: InetAddress,
+    ) : Socket() {
+        override fun connect(endpoint: SocketAddress, timeout: Int) {
+            val port = (endpoint as InetSocketAddress).port
+            super.connect(InetSocketAddress(pinnedAddress, port), timeout)
+        }
+    }
+
+    private class PinnedAddressSslSocketFactory(
+        private val pinnedAddress: InetAddress,
+        private val delegate: SSLSocketFactory,
+    ) : SSLSocketFactory() {
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+        override fun createSocket(): Socket = PinnedAddressSocket(pinnedAddress)
+
+        override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+            delegate.createSocket(s, host, port, autoClose)
+
+        override fun createSocket(host: String, port: Int): Socket {
+            val raw = PinnedAddressSocket(pinnedAddress)
+            raw.connect(InetSocketAddress(pinnedAddress, port), PER_ADDRESS_CONNECT_TIMEOUT_MS)
+            return delegate.createSocket(raw, host, port, true)
+        }
+
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket {
+            val raw = PinnedAddressSocket(pinnedAddress)
+            raw.bind(InetSocketAddress(localHost, localPort))
+            raw.connect(InetSocketAddress(pinnedAddress, port), PER_ADDRESS_CONNECT_TIMEOUT_MS)
+            return delegate.createSocket(raw, host, port, true)
+        }
+
+        override fun createSocket(host: InetAddress, port: Int): Socket =
+            delegate.createSocket(pinnedAddress, port)
+
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            delegate.createSocket(pinnedAddress, port, localAddress, localPort)
     }
 }
