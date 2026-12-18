@@ -88,6 +88,7 @@ class DesktopAppState(
     private val onExitApp: () -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val released = java.util.concurrent.atomic.AtomicBoolean(false)
     private val appDataDir = SettingsStore.appDataDir()
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -1605,7 +1606,14 @@ class DesktopAppState(
         }
     }
 
+    /** Fast, non-blocking UI teardown executed before hiding the window so close feels instantaneous. */
+    fun prepareImmediateClose() {
+        backend.setVolume(0f)
+        tray.uninstall()
+    }
+
     fun release() {
+        if (!released.compareAndSet(false, true)) return
         val cur = settings.value
         val channels = podcastStore.channels.value.map {
             SettingsMirror.ChannelEntry(it.id, it.name, it.auto, it.wifiOnly, it.keep, it.speed)

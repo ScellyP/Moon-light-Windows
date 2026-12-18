@@ -390,7 +390,7 @@ class LanSyncServer(
     @Synchronized
     fun stop() {
         try {
-            server?.stop(gracePeriodMillis = 400L, timeoutMillis = 1500L)
+            server?.stop(gracePeriodMillis = 50L, timeoutMillis = 300L)
         } catch (_: Exception) {
         }
         server = null

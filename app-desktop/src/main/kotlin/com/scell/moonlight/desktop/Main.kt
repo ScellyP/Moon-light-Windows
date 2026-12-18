@@ -48,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -138,6 +139,19 @@ fun loadResourcePainter(path: String): Painter {
     return BitmapPainter(SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap())
 }
 
+private fun monitorWorkArea(window: java.awt.Window): java.awt.Rectangle {
+    val gc = window.graphicsConfiguration
+        ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+    val b = gc.bounds
+    val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc)
+    return java.awt.Rectangle(
+        b.x + insets.left,
+        b.y + insets.top,
+        (b.width - insets.left - insets.right).coerceAtLeast(320),
+        (b.height - insets.top - insets.bottom).coerceAtLeast(240),
+    )
+}
+
 fun main() {
     try {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
@@ -151,16 +165,35 @@ fun main() {
             position = WindowPosition(Alignment.Center),
         )
         val appIcon = remember { loadResourcePainter("icons/moonlight.png") }
+        var activeWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+        val closing = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
-        val appState = remember {
+        lateinit var appState: DesktopAppState
+        fun closeApp() {
+            if (!closing.compareAndSet(false, true)) return
+            appState.prepareImmediateClose()
+            activeWindow?.let { w ->
+                try {
+                    w.isVisible = false
+                } catch (_: Exception) {
+                }
+            }
+            Thread({
+                try {
+                    appState.release()
+                } finally {
+                    exitApplication()
+                    kotlin.system.exitProcess(0)
+                }
+            }, "moonlight-shutdown").start()
+        }
+
+        appState = remember {
             DesktopAppState(
                 onShowWindow = {
                     windowState.isMinimized = false
                 },
-                onExitApp = {
-                    exitApplication()
-                    kotlin.system.exitProcess(0)
-                },
+                onExitApp = { closeApp() },
             )
         }
 
@@ -183,24 +216,55 @@ fun main() {
         )
 
         Window(
-            onCloseRequest = {
-                appState.release()
-                exitApplication()
-            },
+            onCloseRequest = { closeApp() },
             state = windowState,
             undecorated = true,
             title = MoonlightInfo.APP_NAME,
             icon = appIcon,
         ) {
+            activeWindow = window
+            fun syncMaximizedBounds() {
+                if (windowState.placement != WindowPlacement.Maximized) return
+                val work = monitorWorkArea(window)
+                window.maximizedBounds = work
+                if (window.bounds != work) {
+                    window.bounds = work
+                }
+            }
+            remember(window) {
+                syncMaximizedBounds()
+                true
+            }
+            LaunchedEffect(windowState.placement) {
+                if (windowState.placement == WindowPlacement.Maximized) {
+                    javax.swing.SwingUtilities.invokeLater { syncMaximizedBounds() }
+                }
+            }
+            DisposableEffect(window) {
+                val listener = object : java.awt.event.WindowAdapter() {
+                    override fun windowOpened(e: java.awt.event.WindowEvent?) {
+                        javax.swing.SwingUtilities.invokeLater { syncMaximizedBounds() }
+                    }
+
+                    override fun windowStateChanged(e: java.awt.event.WindowEvent?) {
+                        if (windowState.placement == WindowPlacement.Maximized) {
+                            javax.swing.SwingUtilities.invokeLater { syncMaximizedBounds() }
+                        }
+                    }
+                }
+                window.addWindowListener(listener)
+                window.addWindowStateListener(listener)
+                onDispose {
+                    window.removeWindowListener(listener)
+                    window.removeWindowStateListener(listener)
+                }
+            }
             MoonlightDesktopTheme(darkTheme = !settings.lightMode, tint = tint) {
                 MoonlightDesktopApp(
                     windowState = windowState,
                     appIcon = appIcon,
                     appState = appState,
-                    onClose = {
-                        appState.release()
-                        exitApplication()
-                    },
+                    onClose = { closeApp() },
                 )
             }
         }
