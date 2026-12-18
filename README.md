@@ -12,7 +12,7 @@ Plays the music on your PC, streams and downloads songs from links or YouTube Mu
 ![Build](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)
 ![AI-assisted](https://img.shields.io/badge/built%20with-AI%20assistance-8A2BE2)
 ![Status](https://img.shields.io/badge/status-testing%20%E2%80%A2%20may%20have%20bugs-orange)
-![Version](https://img.shields.io/badge/version-v2.1.4-blueviolet)
+![Version](https://img.shields.io/badge/version-v2.1.5-blueviolet)
 
 [Download](https://github.com/ScellyP/Moon-light-Windows/releases) · [Features](#-features) · [Installation](#-installation) · [Phone Sync](#-phone-sync-android--windows) · [Building](#-building-from-source) · [AI disclosure](#-ai-disclosure)
 

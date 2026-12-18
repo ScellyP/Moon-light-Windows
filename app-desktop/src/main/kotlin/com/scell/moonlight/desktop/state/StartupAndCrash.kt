@@ -6,7 +6,7 @@ import java.io.PrintWriter
 import java.io.StringWriter
 
 object AppVersion {
-    const val CURRENT = "2.1.4"
+    const val CURRENT = "2.1.5"
 }
 
 /**

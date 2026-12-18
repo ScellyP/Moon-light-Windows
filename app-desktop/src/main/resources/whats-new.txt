@@ -2,6 +2,10 @@
 
 What's new since the previous version:
 
+- **Windows UI polish & animations**: smoother hover scaling, animated progress/volume bars, responsive scrollbars, cleaner title bar/fullscreen controls, and instant seek-bar position hold while audio catches up.
+- **Constellations & Galaxies sidebar**: simplified sidebar navigation with playlist cover artwork and Galaxies podcasts view.
+- **Built-in Unsorted playlist**: automatically tracks songs not in any custom playlist under the Built-in category.
+- **External Windows updater**: updates now launch an external PowerShell updater so Moonlight closes cleanly before installing `.msi` or `.exe` updates.
 - **Auto Phone Sync & missing songs**: connect your phone once and Moonlight automatically keeps playlists and any missing songs in them in sync between PC and phone over Wi-Fi.
 - **Custom device name**: set your PC's name right in Settings → Phone Sync.
 - **Simpler Phone Sync**: simplified Wi-Fi playlist sync labels in plain language and hid IP addresses/ports by default.
