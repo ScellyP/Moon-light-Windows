@@ -129,15 +129,16 @@ class LibraryScanner(
             emptyMap()
         }
         val edits = SongEdits(File(libraryRoot, "song-edits.json"))
+        val hasEdits = edits.hasAnyEntries()
 
         val cache = loadCache(cacheFile)
-        val results = arrayOfNulls<Track>(files.size)
+        val scanned = arrayOfNulls<ScannedFile>(files.size)
         if (files.isNotEmpty()) {
             val pool = Executors.newFixedThreadPool(4)
             files.forEachIndexed { i, f ->
                 pool.execute {
-                    results[i] = try {
-                        build(f, library, membership, exclusions, edits, cache)
+                    scanned[i] = try {
+                        readScanned(f, library, cache, computeHash = hasEdits)
                     } catch (_: Exception) {
                         null
                     }
@@ -146,18 +147,32 @@ class LibraryScanner(
             pool.shutdown()
             pool.awaitTermination(15, TimeUnit.MINUTES)
         }
+        val items = scanned.filterNotNull()
+        val resolvedEdits = if (hasEdits && items.isNotEmpty()) {
+            edits.resolveBatch(items.map { SongEdits.FileIdentity(it.file, it.ref, it.sha256) })
+        } else {
+            emptyMap()
+        }
+        val results = items.map { buildTrack(it, membership, exclusions, resolvedEdits[it.file]) }
         saveCache(cacheFile, cache, files)
-        return results.filterNotNull()
+        return results
     }
 
-    private fun build(
+    private class ScannedFile(
+        val file: File,
+        val tags: JSONObject,
+        val ref: String,
+        val sha256: String,
+        val inSongs: Boolean,
+        val relative: String,
+    )
+
+    private fun readScanned(
         f: File,
         library: SongLibrary,
-        membership: Map<String, List<String>>,
-        exclusions: Map<String, Set<String>>,
-        edits: SongEdits,
         cache: ConcurrentHashMap<String, JSONObject>,
-    ): Track {
+        computeHash: Boolean,
+    ): ScannedFile {
         val size = f.length()
         val modified = f.lastModified()
         val hit = cache[f.absolutePath]
@@ -166,14 +181,10 @@ class LibraryScanner(
         } else {
             readTags(f).put("s", size).put("m", modified).also { cache[f.absolutePath] = it }
         }
-
-        var title = tags.optString("title")
-        var artist = tags.optString("artist")
-        var album = tags.optString("album")
-        edits.get(f)?.let { e ->
-            if (e.title.isNotEmpty()) title = e.title
-            if (e.artist.isNotEmpty()) artist = e.artist
-            if (e.album.isNotEmpty()) album = e.album
+        var sha256 = tags.optString("sha256")
+        if (computeHash && sha256.isEmpty()) {
+            sha256 = SongEdits.sha256Of(f)
+            if (sha256.isNotEmpty()) tags.put("sha256", sha256)
         }
 
         val inSongs = try {
@@ -183,28 +194,47 @@ class LibraryScanner(
         }
         val root = if (inSongs) songsRoot else audioRoot
         val relative = f.toRelativeString(root).replace(File.separatorChar, '/')
-        val albumArtist = tags.optString("albumArtist")
         val ref = library.refFor(f) ?: ((if (inSongs) "Songs/" else "Audio/") + relative)
+        return ScannedFile(f, tags, ref, sha256, inSongs, relative)
+    }
+
+    private fun buildTrack(
+        item: ScannedFile,
+        membership: Map<String, List<String>>,
+        exclusions: Map<String, Set<String>>,
+        edit: SongEdits.Edit?,
+    ): Track {
+        val tags = item.tags
+        var title = tags.optString("title")
+        var artist = tags.optString("artist")
+        var album = tags.optString("album")
+        if (edit != null) {
+            if (edit.title.isNotEmpty()) title = edit.title
+            if (edit.artist.isNotEmpty()) artist = edit.artist
+            if (edit.album.isNotEmpty()) album = edit.album
+        }
+
+        val albumArtist = tags.optString("albumArtist")
 
         // Fallback album from Audio/<Folder>/... if tag is empty (matching Windows v1 behavior).
-        if (album.isEmpty() && !inSongs) {
-            val slash = relative.indexOf('/')
-            if (slash > 0) album = relative.substring(0, slash)
+        if (album.isEmpty() && !item.inSongs) {
+            val slash = item.relative.indexOf('/')
+            if (slash > 0) album = item.relative.substring(0, slash)
         }
 
         val names = LinkedHashSet<String>()
-        val slash = relative.indexOf('/')
+        val slash = item.relative.indexOf('/')
         if (slash > 0) {
-            val folder = relative.substring(0, slash)
-            if (exclusions[folder.lowercase(Locale.ROOT)]?.contains(ref) != true) names.add(folder)
+            val folder = item.relative.substring(0, slash)
+            if (exclusions[folder.lowercase(Locale.ROOT)]?.contains(item.ref) != true) names.add(folder)
         }
-        membership[ref]?.let { names.addAll(it) }
+        membership[item.ref]?.let { names.addAll(it) }
 
         return Track(
-            id = f.absolutePath,
-            uri = f.toURI().toString(),
-            ref = ref,
-            title = title.ifEmpty { f.nameWithoutExtension },
+            id = item.file.absolutePath,
+            uri = item.file.toURI().toString(),
+            ref = item.ref,
+            title = title.ifEmpty { item.file.nameWithoutExtension },
             artist = artist,
             album = album,
             durationSec = tags.optDouble("dur", 0.0),

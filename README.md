@@ -200,7 +200,6 @@ Automated unit and integration tests run across all modules via Gradle (`.\gradl
 ## ⚠️ Known limitations
 
 - **Testing status:** Moonlight for Windows is still in active testing and may contain bugs.
-- **Song edits:** Stored by file name and size, so renaming or replacing an audio file starts its metadata edits fresh.
 - **Downloads & streaming:** Depend on `yt-dlp` working with external sites; sites change frequently.
 - **Same-network Phone Sync:** Requires both your PC and phone to be on the same Wi-Fi network (and Windows Firewall must allow Moonlight on private networks if prompted).
 

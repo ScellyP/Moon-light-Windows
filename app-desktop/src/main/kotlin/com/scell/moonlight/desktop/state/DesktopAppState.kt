@@ -1014,6 +1014,7 @@ class DesktopAppState(
         val file = File(track.id)
         if (!file.isFile) return
         scope.launch(Dispatchers.IO) {
+            val preLegacyKey = SongEdits.keyFor(file)
             val trashed = try {
                 if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH)) {
                     Desktop.getDesktop().moveToTrash(file)
@@ -1025,7 +1026,7 @@ class DesktopAppState(
             }
             if (trashed) {
                 songLibrary.removeSongEverywhere(track.ref)
-                songEdits.removeKey(SongEdits.keyFor(file))
+                songEdits.clear(file, fallbackLegacyKey = preLegacyKey)
                 withContext(Dispatchers.Main) {
                     rescanLibrary()
                     showBanner("Moved \"${track.title}\" to Recycle Bin")
