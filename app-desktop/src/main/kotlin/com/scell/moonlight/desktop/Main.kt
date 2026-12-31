@@ -277,8 +277,12 @@ fun main() {
             icon = appIcon,
         ) {
             activeWindow = window
+            val isFullscreen by appState.fullscreenNowPlaying.collectAsState()
+            var placementBeforeFullscreen by remember { mutableStateOf(WindowPlacement.Maximized) }
+            var boundsBeforeFullscreen by remember { mutableStateOf<java.awt.Rectangle?>(null) }
+
             fun syncMaximizedBounds() {
-                if (windowState.placement != WindowPlacement.Maximized) return
+                if (isFullscreen || windowState.placement != WindowPlacement.Maximized) return
                 val work = monitorWorkArea(window)
                 window.maximizedBounds = work
                 if (window.bounds != work) {
@@ -289,8 +293,32 @@ fun main() {
                 syncMaximizedBounds()
                 true
             }
+            var wasFullscreen by remember { mutableStateOf(false) }
+            LaunchedEffect(isFullscreen) {
+                if (isFullscreen) {
+                    wasFullscreen = true
+                    placementBeforeFullscreen = windowState.placement
+                    boundsBeforeFullscreen = window.bounds
+                    val gc = window.graphicsConfiguration
+                        ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+                    windowState.placement = WindowPlacement.Fullscreen
+                    javax.swing.SwingUtilities.invokeLater {
+                        window.bounds = gc.bounds
+                    }
+                } else if (wasFullscreen) {
+                    wasFullscreen = false
+                    windowState.placement = placementBeforeFullscreen
+                    javax.swing.SwingUtilities.invokeLater {
+                        if (placementBeforeFullscreen == WindowPlacement.Maximized) {
+                            syncMaximizedBounds()
+                        } else {
+                            boundsBeforeFullscreen?.let { window.bounds = it }
+                        }
+                    }
+                }
+            }
             LaunchedEffect(windowState.placement) {
-                if (windowState.placement == WindowPlacement.Maximized) {
+                if (!isFullscreen && windowState.placement == WindowPlacement.Maximized) {
                     javax.swing.SwingUtilities.invokeLater { syncMaximizedBounds() }
                 }
             }
@@ -372,6 +400,7 @@ fun WindowScope.MoonlightDesktopApp(
     val lastSharedZip by appState.lastSharedZip.collectAsState()
     val updateRelease by appState.updateRelease.collectAsState()
     val updateStatus by appState.updateStatus.collectAsState()
+    val updateDownloading by appState.updateDownloading.collectAsState()
     val downloadedUpdateFile by appState.downloadedUpdateFile.collectAsState()
     val syncStatus by appState.syncStatus.collectAsState()
     val pendingCrash by appState.pendingCrashReport.collectAsState()
@@ -881,6 +910,7 @@ fun WindowScope.MoonlightDesktopApp(
                                 importStatus = importStatus,
                                 updateRelease = updateRelease,
                                 updateStatus = updateStatus,
+                                updateDownloading = updateDownloading,
                                 downloadedUpdateFile = downloadedUpdateFile,
                                 syncStatus = syncStatus,
                                 hasCustomPlaylistCover = appState::hasCustomPlaylistCover,
@@ -1035,7 +1065,7 @@ fun WindowScope.MoonlightDesktopApp(
         }
 
         // Edge resize grips when floating (undecorated window)
-        if (windowState.placement == WindowPlacement.Floating) {
+        if (windowState.placement == WindowPlacement.Floating && !fullscreen) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -1084,6 +1114,7 @@ fun WindowScope.MoonlightDesktopApp(
             UpdatePromptDialog(
                 release = rel,
                 status = updateStatus,
+                downloading = updateDownloading,
                 downloadedFile = downloadedUpdateFile,
                 onDownload = { appState.downloadUpdate(rel) },
                 onInstall = { downloadedUpdateFile?.let(appState::installDownloadedUpdate) },
@@ -1359,6 +1390,7 @@ private fun WhatsNewDialog(onDismiss: () -> Unit) {
 private fun UpdatePromptDialog(
     release: com.scell.moonlight.network.AppUpdater.ReleaseInfo,
     status: String,
+    downloading: Boolean,
     downloadedFile: java.io.File?,
     onDownload: () -> Unit,
     onInstall: () -> Unit,
@@ -1393,8 +1425,9 @@ private fun UpdatePromptDialog(
                 ) { Text("Install & Restart", fontWeight = FontWeight.Bold) }
                 release.asset != null -> Button(
                     onClick = onDownload,
+                    enabled = !downloading,
                     colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
-                ) { Text("Download", fontWeight = FontWeight.Bold) }
+                ) { Text(if (downloading) "Downloading..." else "Download", fontWeight = FontWeight.Bold) }
                 else -> TextButton(onClick = onDismiss) { Text("Close", color = tint.accent) }
             }
         },

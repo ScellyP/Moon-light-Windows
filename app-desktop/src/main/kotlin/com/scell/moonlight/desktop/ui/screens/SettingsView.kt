@@ -153,6 +153,7 @@ fun SettingsView(
     importStatus: String = "",
     updateRelease: AppUpdater.ReleaseInfo? = null,
     updateStatus: String = "",
+    updateDownloading: Boolean = false,
     downloadedUpdateFile: File? = null,
     syncStatus: SyncServerStatus = SyncServerStatus(),
     hasCustomPlaylistCover: (String) -> Boolean = { false },
@@ -1105,10 +1106,14 @@ fun SettingsView(
                     if (rel != null && rel.asset != null && downloadedUpdateFile == null) {
                         Button(
                             onClick = { onDownloadUpdate(rel) },
+                            enabled = !updateDownloading,
                             colors = ButtonDefaults.buttonColors(containerColor = tint.accent, contentColor = tint.accentInk),
                             shape = CircleShape,
                         ) {
-                            Text("Download ${rel.tag} (${rel.asset!!.name})", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (updateDownloading) "Downloading ${rel.tag}..." else "Download ${rel.tag} (${rel.asset!!.name})",
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                     if (downloadedUpdateFile != null) {

@@ -198,6 +198,9 @@ class DesktopAppState(
     private val _updateStatus = MutableStateFlow("")
     val updateStatus: StateFlow<String> = _updateStatus.asStateFlow()
 
+    private val _updateDownloading = MutableStateFlow(false)
+    val updateDownloading: StateFlow<Boolean> = _updateDownloading.asStateFlow()
+
     private val _downloadedUpdateFile = MutableStateFlow<File?>(null)
     val downloadedUpdateFile: StateFlow<File?> = _downloadedUpdateFile.asStateFlow()
 
@@ -1468,22 +1471,27 @@ class DesktopAppState(
 
     fun downloadUpdate(release: AppUpdater.ReleaseInfo) {
         val asset = release.asset ?: return
+        if (!_updateDownloading.compareAndSet(expect = false, update = true)) return
         scope.launch(Dispatchers.IO) {
-            val destDir = File(appDataDir, "updates")
-            _updateStatus.value = "Downloading ${asset.name}..."
-            val res = AppUpdater.downloadAndVerify(asset, destDir) { p ->
-                val pct = (p * 100f).toInt()
-                _updateStatus.value = "Downloading ${asset.name} ($pct%)..."
+            try {
+                val destDir = File(appDataDir, "updates")
+                _updateStatus.value = "Downloading ${asset.name}..."
+                val res = AppUpdater.downloadAndVerify(asset, destDir) { p ->
+                    val pct = (p * 100f).toInt()
+                    _updateStatus.value = "Downloading ${asset.name} ($pct%)..."
+                }
+                res.fold(
+                    onSuccess = { file ->
+                        _downloadedUpdateFile.value = file
+                        _updateStatus.value = "Verified ${file.name}. Ready to install and restart."
+                    },
+                    onFailure = { err ->
+                        _updateStatus.value = "Update download failed: ${err.message}"
+                    },
+                )
+            } finally {
+                _updateDownloading.value = false
             }
-            res.fold(
-                onSuccess = { file ->
-                    _downloadedUpdateFile.value = file
-                    _updateStatus.value = "Verified ${file.name}. Ready to install and restart."
-                },
-                onFailure = { err ->
-                    _updateStatus.value = "Update download failed: ${err.message}"
-                },
-            )
         }
     }
 
