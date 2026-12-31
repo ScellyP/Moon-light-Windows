@@ -105,6 +105,7 @@ import com.scell.moonlight.desktop.state.CrashReporter
 import com.scell.moonlight.desktop.state.DesktopAppState
 import com.scell.moonlight.desktop.state.DesktopRoute
 import com.scell.moonlight.desktop.state.RightPanelTab
+import com.scell.moonlight.desktop.state.SingleInstanceGuard
 import com.scell.moonlight.desktop.state.WhatsNewParser
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.desktop.theme.MoonlightDesktopTheme
@@ -160,6 +161,7 @@ private fun monitorWorkArea(window: java.awt.Window): java.awt.Rectangle {
 }
 
 fun main() {
+    val singleInstance = SingleInstanceGuard.acquire() ?: return
     try {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
     } catch (_: Exception) {
@@ -175,6 +177,29 @@ fun main() {
         var activeWindow by remember { mutableStateOf<java.awt.Window?>(null) }
         val closing = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
+        fun bringWindowToFront() {
+            javax.swing.SwingUtilities.invokeLater {
+                windowState.isMinimized = false
+                activeWindow?.let { w ->
+                    w.isVisible = true
+                    if (w is java.awt.Frame) {
+                        w.extendedState = w.extendedState and java.awt.Frame.ICONIFIED.inv()
+                    }
+                    // Windows blocks focus stealing unless briefly nudged on top.
+                    val wasOnTop = w.isAlwaysOnTop
+                    w.isAlwaysOnTop = true
+                    w.toFront()
+                    w.requestFocus()
+                    w.isAlwaysOnTop = wasOnTop
+                }
+            }
+        }
+
+        remember(singleInstance) {
+            singleInstance.setOnActivate { bringWindowToFront() }
+            true
+        }
+
         lateinit var appState: DesktopAppState
         fun closeApp() {
             if (!closing.compareAndSet(false, true)) return
@@ -186,6 +211,7 @@ fun main() {
                 } catch (_: Exception) {
                 }
             }
+            singleInstance.close()
             appState.prepareImmediateClose()
             // Hard watchdog guarantees the process can never linger even if a native/network call stalls.
             Thread({
@@ -217,15 +243,14 @@ fun main() {
 
         appState = remember {
             DesktopAppState(
-                onShowWindow = {
-                    windowState.isMinimized = false
-                },
+                onShowWindow = { bringWindowToFront() },
                 onExitApp = { closeApp() },
             )
         }
 
         DisposableEffect(Unit) {
             onDispose {
+                singleInstance.close()
                 if (!closing.get()) appState.release()
             }
         }
