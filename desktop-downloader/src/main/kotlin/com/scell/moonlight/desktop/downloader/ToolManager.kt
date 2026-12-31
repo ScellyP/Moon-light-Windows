@@ -136,6 +136,31 @@ class ToolManager(
         }
     }
 
+    /**
+     * Updates yt-dlp.exe to the latest nightly build at most once every [maxAgeMs] (default 6 h).
+     */
+    fun updateYtDlpIfDue(appDataDir: File, maxAgeMs: Long = 6L * 3600L * 1000L): Boolean {
+        if (findTool("yt-dlp.exe") == null) return false
+        val stampFile = File(appDataDir, "ytdlp-checked.txt")
+        val now = System.currentTimeMillis()
+        try {
+            if (stampFile.isFile) {
+                val last = stampFile.readText(Charsets.UTF_8).trim().toLongOrNull() ?: 0L
+                if (now - last < maxAgeMs) return false
+            }
+        } catch (_: Exception) {
+        }
+        val ok = updateYtDlp(nightly = true)
+        if (ok) {
+            try {
+                appDataDir.mkdirs()
+                stampFile.writeText(now.toString(), Charsets.UTF_8)
+            } catch (_: Exception) {
+            }
+        }
+        return ok
+    }
+
     private fun downloadToFile(url: String, dest: File, onProgress: (Float) -> Unit) {
         val part = File(dest.parentFile, "${dest.name}.part")
         var currentUrl = url

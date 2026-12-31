@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.hoverable
@@ -61,6 +62,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -71,10 +73,12 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -82,6 +86,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -107,8 +112,10 @@ import com.scell.moonlight.desktop.theme.rememberDesktopTint
 import com.scell.moonlight.desktop.ui.components.BottomPlayerBar
 import com.scell.moonlight.desktop.ui.components.CustomTitleBar
 import com.scell.moonlight.desktop.ui.components.FullscreenNowPlaying
+import com.scell.moonlight.desktop.ui.components.KeyboardShortcutsOverlay
 import com.scell.moonlight.desktop.ui.components.LeftSidebar
 import com.scell.moonlight.desktop.ui.components.LocalTextInputFocus
+import com.scell.moonlight.desktop.ui.components.PhoneSyncOverlay
 import com.scell.moonlight.desktop.ui.components.RightPanel
 import com.scell.moonlight.desktop.ui.components.Starfield
 import com.scell.moonlight.desktop.ui.components.TextInputFocusTracker
@@ -171,21 +178,41 @@ fun main() {
         lateinit var appState: DesktopAppState
         fun closeApp() {
             if (!closing.compareAndSet(false, true)) return
-            appState.prepareImmediateClose()
+            // Hide & dispose immediately on the UI thread BEFORE any audio/tray/network teardown.
             activeWindow?.let { w ->
                 try {
                     w.isVisible = false
+                    w.dispose()
                 } catch (_: Exception) {
                 }
+            }
+            appState.prepareImmediateClose()
+            // Hard watchdog guarantees the process can never linger even if a native/network call stalls.
+            Thread({
+                try {
+                    Thread.sleep(1500L)
+                } catch (_: InterruptedException) {
+                }
+                Runtime.getRuntime().halt(0)
+            }, "moonlight-shutdown-watchdog").apply {
+                isDaemon = true
+                start()
             }
             Thread({
                 try {
                     appState.release()
+                } catch (_: Throwable) {
                 } finally {
-                    exitApplication()
-                    kotlin.system.exitProcess(0)
+                    try {
+                        exitApplication()
+                    } catch (_: Throwable) {
+                    }
+                    Runtime.getRuntime().halt(0)
                 }
-            }, "moonlight-shutdown").start()
+            }, "moonlight-shutdown").apply {
+                isDaemon = true
+                start()
+            }
         }
 
         appState = remember {
@@ -198,7 +225,9 @@ fun main() {
         }
 
         DisposableEffect(Unit) {
-            onDispose { appState.release() }
+            onDispose {
+                if (!closing.get()) appState.release()
+            }
         }
 
         val settings by appState.settings.collectAsState()
@@ -324,13 +353,24 @@ fun WindowScope.MoonlightDesktopApp(
     val showWelcome by appState.showWelcomeDialog.collectAsState()
     val showWhatsNew by appState.showWhatsNewDialog.collectAsState()
 
+    val rootFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val textFocusTracker = remember { TextInputFocusTracker() }
     var searchSignalSeq by remember { mutableLongStateOf(0L) }
     var searchNavSignal by remember { mutableStateOf<SearchNavSignal?>(null) }
     var showCredits by remember { mutableStateOf(false) }
+    var showPhoneSync by remember { mutableStateOf(false) }
+    var showShortcuts by remember { mutableStateOf(false) }
     var leftSidebarWidth by remember { mutableStateOf(248.dp) }
     var rightPanelWidth by remember { mutableStateOf(308.dp) }
+
+    LaunchedEffect(Unit) {
+        try {
+            rootFocus.requestFocus()
+        } catch (_: Exception) {
+        }
+    }
 
     fun sendSearchNav(action: SearchNavAction) {
         if (route !is DesktopRoute.Search) appState.navigate(DesktopRoute.Search)
@@ -341,10 +381,13 @@ fun WindowScope.MoonlightDesktopApp(
     val likedTracks = remember(tracksByRef, likedRefs) { likedRefs.mapNotNull { tracksByRef[it] } }
     val recentTracks = remember(tracksByRef, recentRefs) { recentRefs.mapNotNull { tracksByRef[it] } }
 
-    val anyModalOpen = showCredits || pendingCrash != null || showWelcome || showWhatsNew || (updateRelease != null && route != DesktopRoute.Settings)
+    val anyDialogOpen = showCredits || pendingCrash != null || showWelcome || showWhatsNew || (updateRelease != null && route != DesktopRoute.Settings)
+    val anyOverlayOpen = anyDialogOpen || showPhoneSync || showShortcuts
 
     val frameModifier = Modifier
         .fillMaxSize()
+        .focusRequester(rootFocus)
+        .focusable()
         .background(tint.frameBg)
         .then(
             if (windowState.placement == WindowPlacement.Floating) {
@@ -356,14 +399,36 @@ fun WindowScope.MoonlightDesktopApp(
         .onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             when {
+                event.key == Key.Escape -> {
+                    when {
+                        showShortcuts -> { showShortcuts = false; true }
+                        showPhoneSync -> { showPhoneSync = false; true }
+                        fullscreen -> { appState.setFullscreenNowPlaying(false); true }
+                        textFocusTracker.isFocused -> {
+                            focusManager.clearFocus()
+                            try { rootFocus.requestFocus() } catch (_: Exception) {}
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 event.key == Key.F11 -> {
                     appState.setFullscreenNowPlaying(!fullscreen); true
                 }
-                event.key == Key.Escape && fullscreen -> {
-                    appState.setFullscreenNowPlaying(false); true
+                event.key == Key.F1 -> {
+                    showShortcuts = !showShortcuts; true
                 }
-                event.isCtrlPressed && event.key == Key.F -> {
+                event.isCtrlPressed && (event.key == Key.F || event.key == Key.K) -> {
+                    showShortcuts = false
+                    showPhoneSync = false
+                    if (fullscreen) appState.setFullscreenNowPlaying(false)
                     searchFocus.requestFocus(); true
+                }
+                event.isCtrlPressed && event.key == Key.Comma -> {
+                    showShortcuts = false
+                    showPhoneSync = false
+                    if (fullscreen) appState.setFullscreenNowPlaying(false)
+                    appState.navigate(DesktopRoute.Settings); true
                 }
                 event.isAltPressed && event.key == Key.DirectionLeft -> {
                     appState.goBack(); true
@@ -371,56 +436,80 @@ fun WindowScope.MoonlightDesktopApp(
                 event.isAltPressed && event.key == Key.DirectionRight -> {
                     appState.goForward(); true
                 }
-                event.isCtrlPressed && event.key == Key.DirectionRight -> {
+                !textFocusTracker.isFocused && event.isCtrlPressed && event.key == Key.DirectionRight -> {
                     appState.controller.next(); true
                 }
-                event.isCtrlPressed && event.key == Key.DirectionLeft -> {
+                !textFocusTracker.isFocused && event.isCtrlPressed && event.key == Key.DirectionLeft -> {
                     appState.controller.previous(); true
                 }
-                event.isCtrlPressed && event.key == Key.DirectionUp -> {
+                !textFocusTracker.isFocused && event.isCtrlPressed && event.key == Key.DirectionUp -> {
                     appState.controller.setVolume(playback.volume + 0.05f); true
                 }
-                event.isCtrlPressed && event.key == Key.DirectionDown -> {
+                !textFocusTracker.isFocused && event.isCtrlPressed && event.key == Key.DirectionDown -> {
                     appState.controller.setVolume(playback.volume - 0.05f); true
                 }
-                else -> false
-            }
-        }
-        .onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown || textFocusTracker.isFocused || anyModalOpen) return@onKeyEvent false
-            when {
-                route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.DirectionDown -> {
-                    sendSearchNav(SearchNavAction.STEP_DOWN); true
-                }
-                route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.DirectionUp -> {
-                    sendSearchNav(SearchNavAction.STEP_UP); true
-                }
-                route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.Enter -> {
-                    sendSearchNav(SearchNavAction.ACTIVATE); true
-                }
-                event.key == Key.Spacebar && !event.isCtrlPressed -> {
+                // Media keys fallback
+                event.key == Key.MediaPlayPause -> {
                     appState.controller.togglePlay(); true
                 }
-                event.key == Key.DirectionRight && !event.isCtrlPressed && !event.isAltPressed -> {
-                    appState.controller.seekTo(playback.positionMs + 5000L); true
+                event.key == Key.MediaNext -> {
+                    appState.controller.next(); true
                 }
-                event.key == Key.DirectionLeft && !event.isCtrlPressed && !event.isAltPressed -> {
-                    appState.controller.seekTo((playback.positionMs - 5000L).coerceAtLeast(0L)); true
+                event.key == Key.MediaPrevious -> {
+                    appState.controller.previous(); true
                 }
-                event.key == Key.S && !event.isCtrlPressed -> {
-                    appState.controller.toggleShuffle(); true
+                event.key == Key.MediaStop -> {
+                    appState.controller.pause(); true
                 }
-                event.key == Key.R && !event.isCtrlPressed -> {
-                    appState.controller.cycleRepeat(); true
-                }
-                event.key == Key.L && !event.isCtrlPressed -> {
-                    playback.currentTrack?.let { appState.toggleLike(it) }; true
-                }
-                event.key == Key.M && !event.isCtrlPressed -> {
-                    appState.controller.setVolume(if (playback.volume > 0f) 0f else 0.8f); true
-                }
-                event.key == Key.Q && !event.isCtrlPressed -> {
-                    appState.toggleRightPanel(RightPanelTab.QUEUE); true
+                // Non-modifier playback & app shortcuts (in Preview so focused buttons/chips don't swallow Spacebar)
+                !textFocusTracker.isFocused && !anyOverlayOpen && !event.isMetaPressed -> when {
+                    route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.DirectionDown -> {
+                        sendSearchNav(SearchNavAction.STEP_DOWN); true
+                    }
+                    route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.DirectionUp -> {
+                        sendSearchNav(SearchNavAction.STEP_UP); true
+                    }
+                    route is DesktopRoute.Search && searchQuery.isNotBlank() && event.key == Key.Enter -> {
+                        sendSearchNav(SearchNavAction.ACTIVATE); true
+                    }
+                    (event.key == Key.Spacebar || event.key == Key.K) && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.togglePlay(); true
+                    }
+                    event.key == Key.J && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.seekTo((playback.positionMs - 10_000L).coerceAtLeast(0L)); true
+                    }
+                    event.key == Key.N && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.next(); true
+                    }
+                    event.key == Key.P && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.previous(); true
+                    }
+                    event.key == Key.DirectionRight && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.seekTo(playback.positionMs + 5000L); true
+                    }
+                    event.key == Key.DirectionLeft && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.seekTo((playback.positionMs - 5000L).coerceAtLeast(0L)); true
+                    }
+                    event.key == Key.S && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.toggleShuffle(); true
+                    }
+                    event.key == Key.R && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.cycleRepeat(); true
+                    }
+                    event.key == Key.L && !event.isCtrlPressed && !event.isAltPressed -> {
+                        playback.currentTrack?.let { appState.toggleLike(it) }; true
+                    }
+                    event.key == Key.M && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.controller.setVolume(if (playback.volume > 0f) 0f else 0.8f); true
+                    }
+                    event.key == Key.Q && !event.isCtrlPressed && !event.isAltPressed -> {
+                        appState.toggleRightPanel(RightPanelTab.QUEUE); true
+                    }
+                    ((event.isShiftPressed && event.key == Key.Slash) || event.utf16CodePoint == '?'.code) &&
+                        !event.isCtrlPressed && !event.isAltPressed -> {
+                        showShortcuts = true; true
+                    }
+                    else -> false
                 }
                 else -> false
             }
@@ -464,7 +553,7 @@ fun WindowScope.MoonlightDesktopApp(
                 },
                 onSearchActivate = { sendSearchNav(SearchNavAction.ACTIVATE) },
                 onRescan = appState::rescanLibrary,
-                onOpenLanSync = { appState.navigate(DesktopRoute.Settings) },
+                onOpenLanSync = { showPhoneSync = true },
                 onOpenSettings = { appState.navigate(DesktopRoute.Settings) },
                 onClose = onClose,
             )
@@ -538,6 +627,7 @@ fun WindowScope.MoonlightDesktopApp(
                                 playlists = playlists,
                                 likedRefs = likedRefs,
                                 recentRefs = recentRefs,
+                                scanning = scanning,
                                 podcastChannels = podcastChannels,
                                 ytmHomeShelves = ytmHomeShelves,
                                 onPlayPodcastEpisode = appState::playPodcastEpisode,
@@ -568,6 +658,7 @@ fun WindowScope.MoonlightDesktopApp(
                                 playlists = playlists,
                                 likedTracks = likedTracks,
                                 recentTracks = recentTracks,
+                                scanning = scanning,
                                 onNavigate = appState::navigate,
                                 onPlayIds = appState.controller::play,
                                 onOpenDuplicates = {
@@ -893,6 +984,31 @@ fun WindowScope.MoonlightDesktopApp(
             )
         }
 
+        AnimatedVisibility(
+            visible = showPhoneSync,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+        ) {
+            PhoneSyncOverlay(
+                lanSyncEnabled = settings.lanSyncEnabled,
+                syncStatus = syncStatus,
+                onSetLanSyncEnabled = appState::setLanSyncEnabled,
+                onStartPairing = appState::startLanSyncPairing,
+                onCancelPairing = appState::cancelLanSyncPairing,
+                onUnpairDevice = appState::unpairLanSyncDevice,
+                onUpdateDeviceName = appState::updateLanSyncDeviceName,
+                onDismiss = { showPhoneSync = false },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showShortcuts,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(130)),
+        ) {
+            KeyboardShortcutsOverlay(onDismiss = { showShortcuts = false })
+        }
+
         // Edge resize grips when floating (undecorated window)
         if (windowState.placement == WindowPlacement.Floating) {
             Box(
@@ -962,13 +1078,17 @@ private fun BannerToast(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Keep the last non-null message visible while the exit animation runs.
+    var lastMessage by remember { mutableStateOf(message) }
+    if (message != null) lastMessage = message
+
     Box(modifier = modifier) {
         AnimatedVisibility(
             visible = message != null,
             enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
-            exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
         ) {
-            message?.let { msg ->
+            lastMessage?.let { msg ->
                 Surface(color = cardBg, shape = RoundedCornerShape(8.dp)) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),

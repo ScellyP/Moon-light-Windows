@@ -64,6 +64,8 @@ class PlaybackController(
     private var xfBusy: Boolean = false
     private var errorStreak: Int = 0
     private var tickerJob: Job? = null
+    private var statusClearJob: Job? = null
+    private var statusClearToken: Long = 0L
     private var saveTick: Int = 0
 
     init {
@@ -292,12 +294,33 @@ class PlaybackController(
         _state.value = _state.value.copy(speed = speed)
     }
 
+    @Synchronized
+    private fun setStatusMessage(message: String?, autoClearMs: Long = 4000L) {
+        statusClearJob?.cancel()
+        val token = ++statusClearToken
+        _state.value = _state.value.copy(statusMessage = message)
+        if (message != null && autoClearMs > 0L) {
+            statusClearJob = scope.launch {
+                delay(autoClearMs)
+                clearStatusMessageIfToken(token, message)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun clearStatusMessageIfToken(token: Long, message: String) {
+        if (statusClearToken == token && _state.value.statusMessage == message) {
+            _state.value = _state.value.copy(statusMessage = null)
+        }
+    }
+
     fun clearStatusMessage() {
-        _state.value = _state.value.copy(statusMessage = null)
+        setStatusMessage(null, autoClearMs = 0L)
     }
 
     fun release() {
         stopTicker()
+        statusClearJob?.cancel()
         saveResume()
         backend.release()
         mediaSession?.release()
@@ -306,7 +329,7 @@ class PlaybackController(
 
     private fun refuseAtZeroVolume(): Boolean {
         if (userVolume <= 0f) {
-            _state.value = _state.value.copy(statusMessage = "Volume is 0")
+            setStatusMessage("Volume is 0", autoClearMs = 3500L)
             return true
         }
         return false
@@ -339,7 +362,8 @@ class PlaybackController(
         }
         loadingStream = isOnline
         loadPending = true
-        _state.value = _state.value.copy(loading = isOnline, statusMessage = null)
+        _state.value = _state.value.copy(loading = isOnline)
+        setStatusMessage(null, autoClearMs = 0L)
 
         val token = ++loadToken
         scope.launch {
@@ -355,8 +379,8 @@ class PlaybackController(
                 _state.value = _state.value.copy(
                     loading = false,
                     isPlaying = false,
-                    statusMessage = "Could not stream \"${track.title}\"",
                 )
+                setStatusMessage("Could not stream \"${track.title}\"")
                 return@launch
             }
 
@@ -443,13 +467,15 @@ class PlaybackController(
         if (++errorStreak > maxOf(queue.order.size, 1)) {
             errorStreak = 0
             backend.stop()
-            _state.value = _state.value.copy(isPlaying = false, statusMessage = message)
+            _state.value = _state.value.copy(isPlaying = false)
+            setStatusMessage(message)
             return
         }
         val nextId = queue.advance(ignoreRepeatOne = true)
         if (nextId == null) {
             backend.stop()
-            _state.value = _state.value.copy(isPlaying = false, statusMessage = message)
+            _state.value = _state.value.copy(isPlaying = false)
+            setStatusMessage(message)
             return
         }
         load(nextId, autoPlay = true)

@@ -65,15 +65,16 @@ class LibraryScanner(
 
         fun readCoverBytes(file: File): ByteArray? {
             MoonlightRefs.sidecarCover(file)?.let { sidecar ->
-                return try {
+                val bytes = try {
                     sidecar.readBytes()
                 } catch (_: Exception) {
                     null
                 }
+                if (bytes != null && bytes.isNotEmpty()) return bytes
             }
-            Id3Tag.readCover(file)?.let { return it }
+            Id3Tag.readCover(file)?.takeIf { it.isNotEmpty() }?.let { return it }
             return try {
-                AudioFileIO.read(file).tag?.firstArtwork?.binaryData
+                AudioFileIO.read(file).tag?.firstArtwork?.binaryData?.takeIf { it.isNotEmpty() }
             } catch (_: Exception) {
                 null
             }
@@ -320,7 +321,7 @@ class LibraryWatcher(
     private val worker: Thread
 
     init {
-        listOf("Songs", "Audio", "playlists").forEach { sub ->
+        listOf("Songs", "Audio", "playlists", "playlist-covers").forEach { sub ->
             val dir = File(libraryRoot, sub)
             if (dir.isDirectory) registerTree(dir.toPath())
         }

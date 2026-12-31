@@ -30,12 +30,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -57,17 +67,26 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -79,11 +98,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.scell.moonlight.desktop.downloader.LoudnessWorker
 import com.scell.moonlight.desktop.state.AppVersion
+import com.scell.moonlight.desktop.state.CoverImageCache
 import com.scell.moonlight.desktop.state.rememberPlaylistCover
 import com.scell.moonlight.desktop.state.rememberRemoteCover
 import com.scell.moonlight.desktop.theme.AccentPalette
 import com.scell.moonlight.desktop.theme.LocalDesktopTint
 import com.scell.moonlight.desktop.ui.components.ColorWheelDialog
+import com.scell.moonlight.desktop.ui.components.KeyboardShortcutsList
+import com.scell.moonlight.desktop.ui.components.PhoneSyncPanel
 import com.scell.moonlight.desktop.ui.components.SpotifyTrackSlider
 import com.scell.moonlight.desktop.ui.components.trackTextInputFocus
 import com.scell.moonlight.library.BackupManager
@@ -106,6 +128,13 @@ private data class DropdownChoice<T>(
     val value: T,
     val title: String,
     val subtitle: String? = null,
+)
+
+private data class SettingsCategory(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -163,8 +192,62 @@ fun SettingsView(
     var showColorWheel by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
+    val searchFieldFocus = remember { FocusRequester() }
+    var activePage by remember { mutableStateOf<String?>(null) }
     var spotifyInput by remember { mutableStateOf("") }
     var pendingCoverCrop by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
+    val coverRev by CoverImageCache.revision.collectAsState()
+
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            try {
+                searchFieldFocus.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    val categories = remember {
+        listOf(
+            SettingsCategory("Content and display", "Content and display", "Your name • Sky effects • Light theme", Icons.Default.Tune),
+            SettingsCategory("Colours", "Colours", "Cover colours • Accent colour", Icons.Default.Palette),
+            SettingsCategory("Playback", "Playback", "Crossfade • Volume normalisation • Share button", Icons.Default.PlayArrow),
+            SettingsCategory("Downloads", "Downloads", "yt-dlp • ffmpeg • Chapter splitting", Icons.Default.Download),
+            SettingsCategory("YouTube Music", "YouTube Music", "Sign in • Sync listening history", Icons.Default.LibraryMusic),
+            SettingsCategory("Galaxies", "Galaxies", "Followed channels • Sidebar toggle", Icons.Default.Podcasts),
+            SettingsCategory("Import & Playlist files", "Import & Playlist files", "Spotify • .moonlight files", Icons.AutoMirrored.Filled.QueueMusic),
+            SettingsCategory("Playlists", "Playlists", "Share ZIP • .moonlight • Playlist covers", Icons.AutoMirrored.Filled.QueueMusic),
+            SettingsCategory("Library", "Library", "Moonlight folder • Covers • Duplicates • Backup", Icons.Default.LibraryMusic),
+            SettingsCategory("Phone Sync", "Phone Sync", "Auto-sync playlists and songs with your phone", Icons.Default.PhoneAndroid),
+            SettingsCategory("Keyboard shortcuts", "Keyboard shortcuts", "Space to play/pause • Arrows • App controls", Icons.Default.Keyboard),
+            SettingsCategory("About and updates", "About and updates", "Version • App updates • Credits", Icons.Default.Info),
+        )
+    }
+
+    val isSearching = searchText.trim().isNotEmpty()
+    val sectionKeywords = remember {
+        mapOf(
+            "Content and display" to listOf("content", "display", "name", "greeting", "star", "twinkling", "comets", "light", "theme"),
+            "Colours" to listOf("colours", "colors", "cover", "accent", "wheel"),
+            "Playback" to listOf("playback", "crossfade", "volume", "normalisation", "normalization", "level", "lufs", "measure", "clipping", "share", "mp3"),
+            "Downloads" to listOf("downloads", "chapters", "dock", "sidebar", "yt-dlp", "ffmpeg"),
+            "YouTube Music" to listOf("youtube", "sign", "cookies", "sync"),
+            "Galaxies" to listOf("galaxies", "podcasts", "channels", "episodes", "sidebar"),
+            "Import & Playlist files" to listOf("import", "spotify", "moonlight", "playlist", "file"),
+            "Playlists" to listOf("playlists", "share", "zip", "downloads", "covers", "playlist"),
+            "Library" to listOf("library", "folder", "scan", "covers", "fit", "duplicates", "backup", "restore", "export"),
+            "Phone Sync" to listOf("lan", "sync", "phone", "android", "pair", "qr", "pin", "wifi", "playlist", "connect", "device", "name"),
+            "Keyboard shortcuts" to listOf("keyboard", "shortcut", "hotkey", "space", "pause", "play", "arrow", "seek", "shuffle", "repeat", "mute", "queue"),
+            "About and updates" to listOf("about", "updates", "version", "credits", "whats new"),
+        )
+    }
+    fun showSection(sectionId: String, vararg keywords: String): Boolean {
+        if (isSearching) return keywords.any { it.contains(searchText.trim(), ignoreCase = true) }
+        return activePage == sectionId
+    }
+    val hasAnySearchHit = !isSearching || sectionKeywords.values.any { list ->
+        list.any { it.contains(searchText.trim(), ignoreCase = true) }
+    }
 
     val tracksByRef = remember(tracks) { tracks.associateBy { it.ref } }
 
@@ -186,7 +269,31 @@ fun SettingsView(
     }
 
     val scrollState = rememberScrollState()
-    Box(modifier = Modifier.fillMaxSize()) {
+    LaunchedEffect(activePage) {
+        scrollState.scrollTo(0)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    when {
+                        searchOpen -> {
+                            searchText = ""
+                            searchOpen = false
+                            true
+                        }
+                        activePage != null -> {
+                            activePage = null
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            },
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -203,7 +310,29 @@ fun SettingsView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Settings", color = tint.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (activePage != null && !isSearching) {
+                        IconButton(
+                            onClick = { activePage = null },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to Settings",
+                                tint = tint.text,
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isSearching) "Settings" else activePage ?: "Settings",
+                        color = tint.text,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
                 if (searchOpen) {
                     Surface(
                         color = tint.cardBg,
@@ -227,7 +356,7 @@ fun SettingsView(
                                     singleLine = true,
                                     textStyle = TextStyle(color = tint.text, fontSize = 12.sp),
                                     cursorBrush = SolidColor(tint.accent),
-                                    modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(searchFieldFocus).trackTextInputFocus(),
                                 )
                             }
                             IconButton(
@@ -248,9 +377,26 @@ fun SettingsView(
                 }
             }
 
+            // Android-style top-level category headings list
+            if (!isSearching && activePage == null) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    categories.forEach { cat ->
+                        SettingsMenuRow(
+                            icon = cat.icon,
+                            title = cat.title,
+                            subtitle = cat.subtitle,
+                            onClick = { activePage = cat.id },
+                        )
+                    }
+                }
+            }
+
             // Content and display
-            if (matches("content", "display", "name", "greeting", "star", "twinkling", "comets", "light", "theme")) {
-                SettingsSection("Content and display") {
+            if (showSection("Content and display", "content", "display", "name", "greeting", "star", "twinkling", "comets", "light", "theme")) {
+                SettingsSection("Content and display", showDivider = isSearching) {
                     if (matches("content", "display", "name", "greeting")) {
                         var userName by remember(settings.userName) { mutableStateOf(settings.userName) }
                         SettingRow(
@@ -317,8 +463,8 @@ fun SettingsView(
             }
 
             // Colours
-            if (matches("colours", "colors", "cover", "accent", "wheel")) {
-                SettingsSection("Colours") {
+            if (showSection("Colours", "colours", "colors", "cover", "accent", "wheel")) {
+                SettingsSection("Colours", showDivider = isSearching) {
                     if (matches("colours", "colors", "cover")) {
                         SettingSwitchRow(
                             title = "Colours from the cover",
@@ -371,8 +517,8 @@ fun SettingsView(
             }
 
             // Playback
-            if (matches("playback", "crossfade", "volume", "normalisation", "normalization", "level", "lufs", "measure", "clipping", "share", "mp3")) {
-                SettingsSection("Playback") {
+            if (showSection("Playback", "playback", "crossfade", "volume", "normalisation", "normalization", "level", "lufs", "measure", "clipping", "share", "mp3")) {
+                SettingsSection("Playback", showDivider = isSearching) {
                     if (matches("playback", "crossfade")) {
                         SettingRow(
                             title = "Crossfade",
@@ -524,8 +670,8 @@ fun SettingsView(
             }
 
             // Downloads
-            if (matches("downloads", "chapters", "dock", "sidebar")) {
-                SettingsSection("Downloads") {
+            if (showSection("Downloads", "downloads", "chapters", "dock", "sidebar", "yt-dlp", "ffmpeg")) {
+                SettingsSection("Downloads", showDivider = isSearching) {
                     SettingSwitchRow(
                         title = "Enable downloader (yt-dlp + ffmpeg)",
                         subtitle = "Off by default. Turning this on downloads the yt-dlp and ffmpeg helper tools (~100 MB) once; nothing is installed or run until then.",
@@ -552,8 +698,8 @@ fun SettingsView(
             }
 
             // YouTube Music
-            if (matches("youtube", "sign", "cookies", "sync")) {
-                SettingsSection("YouTube Music") {
+            if (showSection("YouTube Music", "youtube", "sign", "cookies", "sync")) {
+                SettingsSection("YouTube Music", showDivider = isSearching) {
                     SettingRow(
                         title = if (hasYtmCookies) "Signed in" else "Sign in",
                         subtitle = if (hasYtmCookies) {
@@ -589,8 +735,8 @@ fun SettingsView(
             }
 
             // Galaxies (Podcasts)
-            if (matches("galaxies", "podcasts", "channels", "episodes", "sidebar")) {
-                SettingsSection("Galaxies") {
+            if (showSection("Galaxies", "galaxies", "podcasts", "channels", "episodes", "sidebar")) {
+                SettingsSection("Galaxies", showDivider = isSearching) {
                     SettingSwitchRow(
                         title = "Show Galaxies in sidebar",
                         subtitle = "Display Galaxies (podcasts) in the left navigation bar",
@@ -640,8 +786,8 @@ fun SettingsView(
             }
 
             // Import from Spotify & Open a playlist file
-            if (matches("import", "spotify", "moonlight", "playlist", "file")) {
-                SettingsSection("Import & Playlist files") {
+            if (showSection("Import & Playlist files", "import", "spotify", "moonlight", "playlist", "file")) {
+                SettingsSection("Import & Playlist files", showDivider = isSearching) {
                     if (matches("import", "spotify")) {
                         SettingRow(
                             title = "Import from Spotify",
@@ -701,8 +847,8 @@ fun SettingsView(
             }
 
             // Playlists (Share as ZIP + Playlist covers)
-            if (matches("playlists", "share", "zip", "downloads", "covers", "playlist")) {
-                SettingsSection("Playlists") {
+            if (showSection("Playlists", "playlists", "share", "zip", "downloads", "covers", "playlist")) {
+                SettingsSection("Playlists", showDivider = isSearching) {
                     val playlistChoices = remember(playlists) {
                         playlists.map { pl ->
                             val songWord = if (pl.songs.size == 1) "song" else "songs"
@@ -761,11 +907,15 @@ fun SettingsView(
                     if (playlists.isNotEmpty()) {
                         Text("Playlist covers", color = tint.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         playlists.forEach { pl ->
-                            val firstId = remember(pl, tracksByRef) {
-                                pl.songs.firstNotNullOfOrNull { tracksByRef[it.ref]?.id }
+                            val plIds = remember(pl, tracksByRef) {
+                                pl.songs.mapNotNull { tracksByRef[it.ref]?.id }
                             }
-                            val cover = rememberPlaylistCover(pl.id, firstId)
-                            val isChosen = remember(pl.id, cover) { hasCustomPlaylistCover(pl.id) }
+                            val cover = rememberPlaylistCover(listOf(pl.id, pl.name), plIds)
+                            val isChosen by produceState(false, pl.id, pl.name, coverRev) {
+                                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    hasCustomPlaylistCover(pl.id) || hasCustomPlaylistCover(pl.name)
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -826,8 +976,8 @@ fun SettingsView(
             }
 
             // Library
-            if (matches("library", "folder", "scan", "covers", "fit", "duplicates", "backup", "restore", "export")) {
-                SettingsSection("Library") {
+            if (showSection("Library", "library", "folder", "scan", "covers", "fit", "duplicates", "backup", "restore", "export")) {
+                SettingsSection("Library", showDivider = isSearching) {
                     if (matches("library", "folder")) {
                         SettingRow(
                             title = "Moonlight folder",
@@ -916,205 +1066,30 @@ fun SettingsView(
                 }
             }
 
-            // Phone Sync
-            if (matches("lan", "sync", "phone", "android", "pair", "qr", "wifi", "playlist", "connect", "device", "name")) {
-                SettingsSection("Phone Sync (Android ↔ PC)") {
-                    SettingSwitchRow(
-                        title = "Allow phone sync over Wi-Fi",
-                        subtitle = if (syncStatus.running) {
-                            "Ready on your Wi-Fi — open Moonlight on your phone to auto-sync playlists and songs"
-                        } else {
-                            "Keep your playlists and their songs in sync with your Android phone over the same Wi-Fi"
-                        },
-                        checked = settings.lanSyncEnabled,
-                        onCheckedChange = onSetLanSyncEnabled,
+            // Phone Sync (Spotify-Connect-style panel)
+            if (showSection("Phone Sync", "lan", "sync", "phone", "android", "pair", "qr", "pin", "wifi", "playlist", "connect", "device", "name")) {
+                SettingsSection("Phone Sync", showDivider = isSearching) {
+                    PhoneSyncPanel(
+                        lanSyncEnabled = settings.lanSyncEnabled,
+                        syncStatus = syncStatus,
+                        onSetLanSyncEnabled = onSetLanSyncEnabled,
+                        onStartPairing = onStartLanSyncPairing,
+                        onCancelPairing = onCancelLanSyncPairing,
+                        onUnpairDevice = onUnpairLanSyncDevice,
+                        onUpdateDeviceName = onUpdateLanSyncDeviceName,
                     )
+                }
+            }
 
-                    var deviceNameInput by remember(syncStatus.deviceName) { mutableStateOf(syncStatus.deviceName) }
-                    SettingRow(
-                        title = "This PC's name",
-                        subtitle = "Shown on your phone as ${syncStatus.deviceName.ifBlank { "Moonlight PC" }}",
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = deviceNameInput,
-                                onValueChange = { deviceNameInput = it.take(60) },
-                                placeholder = { Text("Moonlight PC", fontSize = 12.sp) },
-                                singleLine = true,
-                                textStyle = TextStyle(fontSize = 13.sp),
-                                modifier = Modifier.width(190.dp).trackTextInputFocus(),
-                            )
-                            if (deviceNameInput.trim().isNotEmpty() && deviceNameInput.trim() != syncStatus.deviceName) {
-                                SpotifyPillButton("Save") {
-                                    onUpdateLanSyncDeviceName(deviceNameInput.trim())
-                                }
-                            }
-                        }
-                    }
-
-                    val pairing = syncStatus.pairingSession
-                    SettingRow(
-                        title = "Connect a phone",
-                        subtitle = when {
-                            pairing != null -> "Waiting for your phone to scan or enter the code..."
-                            syncStatus.running -> "Connect your phone once and sync runs automatically"
-                            else -> "Click Connect Phone to link your Android phone"
-                        },
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (pairing == null) {
-                                SpotifyPillButton("Connect Phone", onClick = onStartLanSyncPairing)
-                            } else {
-                                SpotifyPillButton("Cancel", onClick = onCancelLanSyncPairing)
-                            }
-                        }
-                    }
-
-                    if (pairing != null) {
-                        var nowMs by remember(pairing.expiresAtMs) { mutableStateOf(System.currentTimeMillis()) }
-                        LaunchedEffect(pairing.expiresAtMs) {
-                            while (true) {
-                                delay(1000L)
-                                nowMs = System.currentTimeMillis()
-                            }
-                        }
-                        val secsLeft = ((pairing.expiresAtMs - nowMs) / 1000L).coerceAtLeast(0L)
-                        // Build the QR once per session as a single Path (~1k rects) instead of re-looping every cell on redraw.
-                        val qrPath = remember(pairing.qrPayloadJson) {
-                            val n = pairing.qrSize.coerceAtLeast(1)
-                            Path().apply {
-                                for (y in 0 until n) {
-                                    var x = 0
-                                    while (x < n) {
-                                        if (pairing.qrBits[y * n + x]) {
-                                            val start = x
-                                            while (x < n && pairing.qrBits[y * n + x]) x++
-                                            addRect(Rect(start.toFloat(), y.toFloat(), x.toFloat(), y + 1f))
-                                        } else x++
-                                    }
-                                }
-                            }
-                        }
-                        Surface(
-                            color = tint.panelBg,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, tint.hoverBg),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            ) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.size(148.dp),
-                                ) {
-                                    Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-                                        val n = pairing.qrSize.coerceAtLeast(1)
-                                        scale(scaleX = size.width / n, scaleY = size.height / n, pivot = Offset.Zero) {
-                                            drawPath(qrPath, Color.Black)
-                                        }
-                                    }
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = "Scan this code in Moonlight on your phone",
-                                        color = tint.text,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = "Code: ${pairing.pin}",
-                                        color = tint.accent,
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                    Text(
-                                        text = "Expires in ${secsLeft}s • Make sure both devices are on the same Wi-Fi",
-                                        color = tint.muted,
-                                        fontSize = 12.sp,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        SpotifyPillButton("Copy Code") {
-                                            clipboard.setText(AnnotatedString(pairing.qrPayloadJson))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (syncStatus.pairedDevices.isEmpty()) {
-                        Text(
-                            text = "No phones connected yet. Click Connect Phone to link your Android phone.",
-                            color = tint.muted,
-                            fontSize = 12.sp,
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Connected phones (${syncStatus.pairedDevices.size})",
-                                color = tint.text,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
-                            syncStatus.pairedDevices.forEach { dev ->
-                                val syncText = if (dev.lastSyncAtMs > 0L) {
-                                    "Last synced ${fmt.format(Date(dev.lastSyncAtMs))}"
-                                } else {
-                                    "Connected, not synced yet"
-                                }
-                                SettingRow(
-                                    title = dev.deviceName,
-                                    subtitle = syncText,
-                                ) {
-                                    SpotifyPillButton("Disconnect") { onUnpairLanSyncDevice(dev.deviceId) }
-                                }
-                            }
-                        }
-                    }
-
-                    val statusLine = syncStatus.lastError?.let { "Error: $it" } ?: syncStatus.lastSyncMessage
-                    if (statusLine.isNotBlank()) {
-                        Text(
-                            text = statusLine,
-                            color = if (syncStatus.lastError != null) Color(0xFFEB5757) else tint.muted,
-                            fontSize = 12.sp,
-                        )
-                    }
-
-                    var showConnectionDetails by remember { mutableStateOf(false) }
-                    if (syncStatus.running) {
-                        Text(
-                            text = if (showConnectionDetails) "Hide Wi-Fi address" else "Having trouble connecting?",
-                            color = tint.muted,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable { showConnectionDetails = !showConnectionDetails },
-                        )
-                        if (showConnectionDetails) {
-                            val hosts = syncStatus.hostAddresses.joinToString(", ").ifBlank { "Unavailable" }
-                            Text(
-                                text = "Wi-Fi address: $hosts (Port ${syncStatus.port})",
-                                color = tint.muted,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
+            // Keyboard shortcuts
+            if (showSection("Keyboard shortcuts", "keyboard", "shortcut", "hotkey", "space", "pause", "play", "arrow", "seek", "shuffle", "repeat", "mute", "queue")) {
+                SettingsSection("Keyboard shortcuts", showDivider = isSearching) {
+                    KeyboardShortcutsList()
                 }
             }
 
             // About and updates
-            if (matches("about", "updates", "version", "credits", "whats new")) {
+            if (showSection("About and updates", "about", "updates", "version", "credits", "whats new")) {
                 SettingsSection("About and updates", showDivider = false) {
                     SettingRow(
                         title = "Moonlight",
@@ -1148,6 +1123,19 @@ fun SettingsView(
                 }
             }
 
+            if (!hasAnySearchHit) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No settings match \"${searchText.trim()}\"",
+                        color = tint.muted,
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -1178,6 +1166,56 @@ fun SettingsView(
             },
             onDismiss = { pendingCoverCrop = null },
         )
+    }
+}
+
+@Composable
+private fun SettingsMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val tint = LocalDesktopTint.current
+    Surface(
+        color = tint.cardBg.copy(alpha = 0.7f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, tint.hoverBg.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(tint.hoverBg.copy(alpha = 0.7f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint.accent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = tint.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = tint.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = tint.muted,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 

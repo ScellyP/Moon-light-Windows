@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -68,11 +69,25 @@ fun LibraryScreen(
     playlists: List<Playlist>,
     likedTracks: List<Track> = emptyList(),
     recentTracks: List<Track> = emptyList(),
+    scanning: Boolean = false,
     onNavigate: (DesktopRoute) -> Unit,
     onPlayIds: (List<String>, String) -> Unit,
     onOpenDuplicates: () -> Unit,
 ) {
     val tint = LocalDesktopTint.current
+    if (scanning && tracks.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator(color = tint.accent, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
+                Text("Loading your library...", color = tint.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Scanning songs, constellations, and covers", color = tint.muted, fontSize = 13.sp)
+            }
+        }
+        return
+    }
     var tab by remember { mutableStateOf(LibraryFilter.PLAYLISTS) }
     var sortAlpha by remember { mutableStateOf(false) }
 
@@ -210,7 +225,7 @@ fun LibraryScreen(
                         }
                         item("builtin-all") {
                             val allIds = remember(tracks) { tracks.map { it.id } }
-                            val cover = rememberPlaylistCover("@all", allIds.firstOrNull())
+                            val cover = rememberPlaylistCover(listOf("@all", "all", "All Songs"), allIds)
                             SpotifyShelfCard(
                                 title = "All Songs",
                                 subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
@@ -224,7 +239,7 @@ fun LibraryScreen(
                         if (unsortedPl != null) {
                             item("builtin-unsorted") {
                                 val uIds = remember(unsortedPl, tracksByRef) { unsortedPl.songs.mapNotNull { tracksByRef[it.ref]?.id } }
-                                val cover = rememberPlaylistCover(unsortedPl.id, uIds.firstOrNull())
+                                val cover = rememberPlaylistCover(listOf(unsortedPl.id, unsortedPl.name), uIds)
                                 val songWord = if (uIds.size == 1) "song" else "songs"
                                 SpotifyShelfCard(
                                     title = "Unsorted",
@@ -239,7 +254,7 @@ fun LibraryScreen(
                         }
                         item("builtin-liked") {
                             val likedIds = remember(likedTracks) { likedTracks.map { it.id } }
-                            val cover = rememberPlaylistCover("@liked", likedIds.firstOrNull())
+                            val cover = rememberPlaylistCover(listOf("@liked", "liked", "Liked Songs"), likedIds)
                             SpotifyShelfCard(
                                 title = "Liked Songs",
                                 subtitle = "${likedIds.size} liked",
@@ -252,7 +267,7 @@ fun LibraryScreen(
                         }
                         item("builtin-recent") {
                             val recentIds = remember(recentTracks) { recentTracks.map { it.id } }
-                            val cover = rememberPlaylistCover("@recent", recentIds.firstOrNull())
+                            val cover = rememberPlaylistCover(listOf("@recent", "recent", "Recently Played"), recentIds)
                             SpotifyShelfCard(
                                 title = "Recently Played",
                                 subtitle = "${recentIds.size} ${if (recentIds.size == 1) "track" else "tracks"}",
@@ -269,7 +284,7 @@ fun LibraryScreen(
                             }
                             items(sortedPlaylists, key = { it.id }) { pl ->
                                 val plIds = remember(pl, tracksByRef) { pl.songs.mapNotNull { tracksByRef[it.ref]?.id } }
-                                val cover = rememberPlaylistCover(pl.id, plIds.firstOrNull())
+                                val cover = rememberPlaylistCover(listOf(pl.id, pl.name), plIds)
                                 val songWord = if (pl.songs.size == 1) "song" else "songs"
                                 SpotifyShelfCard(
                                     title = pl.name,

@@ -222,7 +222,21 @@ fun DetailScreen(
     }
 
     val firstCoverTrackId = availableTracks.firstOrNull()?.id
-    val headerCover = rememberPlaylistCover(playlistCoverKey, firstCoverTrackId)
+    val headerCoverKeys = remember(playlistCoverKey, playlist?.id, playlist?.name, title) {
+        buildList {
+            playlistCoverKey?.let {
+                add(it)
+                when (it) {
+                    "@all" -> { add("all"); add("All Songs") }
+                    "@liked" -> { add("liked"); add("Liked Songs") }
+                    "@recent" -> { add("recent"); add("Recently Played") }
+                }
+            }
+            playlist?.let { add(it.id); add(it.name) }
+        }.distinct()
+    }
+    val headerCoverIds = remember(availableTracks) { availableTracks.map { it.id } }
+    val headerCover = rememberPlaylistCover(headerCoverKeys, headerCoverIds)
     val dominantBg by produceState(tint.headerWash, firstCoverTrackId, playlistCoverKey) {
         value = withContext(Dispatchers.IO) {
             val pal = firstCoverTrackId?.let { extractCoverTint(it, CoverImageCache::loadBytes) }

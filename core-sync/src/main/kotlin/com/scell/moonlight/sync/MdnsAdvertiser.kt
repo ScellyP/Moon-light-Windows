@@ -51,16 +51,28 @@ class MdnsAdvertiser {
     }
 
     @Synchronized
-    fun stop() {
-        try {
-            serviceInfo?.let { jmdns?.unregisterService(it) }
-        } catch (_: Exception) {
-        }
-        try {
-            jmdns?.close()
-        } catch (_: Exception) {
-        }
+    fun stop(async: Boolean = false) {
+        val prevService = serviceInfo
+        val prevJmdns = jmdns
         serviceInfo = null
         jmdns = null
+        if (prevService == null && prevJmdns == null) return
+        val cleanup = Runnable {
+            try {
+                if (prevService != null && prevJmdns != null) {
+                    prevJmdns.unregisterService(prevService)
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                prevJmdns?.close()
+            } catch (_: Exception) {
+            }
+        }
+        if (async) {
+            Thread(cleanup, "moonlight-mdns-stop").apply { isDaemon = true }.start()
+        } else {
+            cleanup.run()
+        }
     }
 }

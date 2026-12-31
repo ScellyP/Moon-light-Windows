@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropSquare
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
@@ -287,47 +288,45 @@ fun WindowScope.CustomTitleBar(
                         }
                     }
 
-                    if (syncStatus.running || syncStatus.pairedDevices.isNotEmpty() || syncStatus.lastError != null) {
-                        val dotColor = when {
-                            syncStatus.lastError != null -> Color(0xFFEB5757)
-                            syncStatus.pairingSession != null -> Color(0xFFF2C94C)
-                            syncStatus.running -> Color(0xFF1DB954)
-                            else -> tint.muted
-                        }
-                        val label = when {
-                            syncStatus.lastError != null -> "Sync Error"
-                            syncStatus.pairingSession != null -> "Connecting..."
-                            syncStatus.activeConnections > 0 -> "Syncing..."
-                            syncStatus.running -> if (syncStatus.pairedDevices.isEmpty()) "Phone Sync" else "Sync Ready (${syncStatus.pairedDevices.size})"
-                            else -> "Sync Off"
-                        }
-                        Surface(
-                            color = tint.cardBg,
-                            border = BorderStroke(1.dp, tint.hoverBg),
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onOpenLanSync),
+                    val syncDotColor = when {
+                        syncStatus.lastError != null -> Color(0xFFEB5757)
+                        syncStatus.pairingSession != null -> Color(0xFFF2C94C)
+                        syncStatus.running -> tint.accent
+                        else -> tint.muted.copy(alpha = 0.7f)
+                    }
+                    val syncLabel = when {
+                        syncStatus.lastError != null -> "Sync Error"
+                        syncStatus.pairingSession != null -> "Connecting..."
+                        syncStatus.activeConnections > 0 -> "Syncing..."
+                        syncStatus.running -> if (syncStatus.pairedDevices.isEmpty()) "Phone Sync" else "Sync (${syncStatus.pairedDevices.size})"
+                        else -> "Sync"
+                    }
+                    Surface(
+                        color = tint.cardBg,
+                        border = BorderStroke(1.dp, if (syncStatus.running) tint.accent.copy(alpha = 0.45f) else tint.hoverBg),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenLanSync),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor),
-                                )
-                                Text(
-                                    text = label,
-                                    color = tint.text,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.Devices,
+                                contentDescription = "Phone Sync",
+                                tint = syncDotColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = syncLabel,
+                                color = tint.text,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
                     }
 

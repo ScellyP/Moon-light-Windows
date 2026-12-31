@@ -119,7 +119,7 @@ class WindowsMediaSession : MediaSessionBridge {
             }
         }
         try {
-            pumpThread?.join(500L)
+            pumpThread?.join(250L)
         } catch (_: InterruptedException) {
         }
         pumpThread = null

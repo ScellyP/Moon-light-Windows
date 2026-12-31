@@ -53,10 +53,10 @@ class SyncAuthStore(
             null
         }
 
-        /** Cached for 5s: NetworkInterface enumeration is slow on Windows with many virtual adapters. */
-        fun discoverLanIpv4Addresses(): List<String> {
+        /** Cached for 5s unless [forceRefresh] is true: NetworkInterface enumeration is slow on Windows with many virtual adapters. */
+        fun discoverLanIpv4Addresses(forceRefresh: Boolean = false): List<String> {
             val now = System.currentTimeMillis()
-            if (cachedAddrs.isNotEmpty() && now - cachedAtMs < 5_000L) return cachedAddrs
+            if (!forceRefresh && cachedAddrs.isNotEmpty() && now - cachedAtMs < 5_000L) return cachedAddrs
             val fresh = discoverUncached()
             cachedAddrs = fresh
             cachedAtMs = now
@@ -68,15 +68,19 @@ class SyncAuthStore(
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
             while (interfaces.hasMoreElements()) {
                 val iface = interfaces.nextElement()
-                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
-                val label = (iface.displayName.orEmpty() + " " + iface.name.orEmpty()).lowercase()
-                if (VIRTUAL_IFACE_HINTS.any { label.contains(it) }) continue
-                val addrs = iface.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                        addr.hostAddress?.let(result::add)
+                try {
+                    if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                    val label = (iface.displayName.orEmpty() + " " + iface.name.orEmpty()).lowercase()
+                    if (VIRTUAL_IFACE_HINTS.any { label.contains(it) }) continue
+                    val addrs = iface.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addr = addrs.nextElement()
+                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                            addr.hostAddress?.let(result::add)
+                        }
                     }
+                } catch (_: Exception) {
+                    // Skip broken/restricted adapters instead of aborting the whole scan.
                 }
             }
             val preferred = defaultRouteIpv4()

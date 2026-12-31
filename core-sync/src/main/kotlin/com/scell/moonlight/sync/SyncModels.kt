@@ -278,4 +278,6 @@ data class SyncServerStatus(
     val activeConnections: Int = 0,
     val lastSyncMessage: String = "",
     val lastError: String? = null,
+    val lastScheduledCheckAtMs: Long = 0L,
+    val nextScheduledCheckAtMs: Long = 0L,
 )

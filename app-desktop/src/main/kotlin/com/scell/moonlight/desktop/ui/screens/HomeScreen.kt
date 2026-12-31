@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,6 +92,7 @@ fun HomeScreen(
     playlists: List<Playlist>,
     likedRefs: List<String>,
     recentRefs: List<String>,
+    scanning: Boolean = false,
     podcastChannels: List<PodcastStore.Channel> = emptyList(),
     ytmHomeShelves: List<YtMusicBrowse.Shelf> = emptyList(),
     onPlayPodcastEpisode: (PodcastStore.Channel, PodcastStore.Episode) -> Unit = { _, _ -> },
@@ -123,6 +125,32 @@ fun HomeScreen(
     val artists = remember(searchIndex) { searchIndex.allArtists() }
 
     val listState = rememberLazyListState()
+    if (scanning && tracks.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = tint.accent,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(38.dp),
+                )
+                Text(
+                    text = "Loading your library...",
+                    color = tint.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Scanning songs, constellations, and covers",
+                    color = tint.muted,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+        return
+    }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
@@ -155,15 +183,27 @@ fun HomeScreen(
                 Surface(
                     color = tint.cardBg,
                     shape = CircleShape,
-                    modifier = Modifier.clip(CircleShape).clickable(onClick = onRescan),
+                    modifier = Modifier.clip(CircleShape).clickable(enabled = !scanning, onClick = onRescan),
                 ) {
-                    Text(
-                        text = "Scan the sky",
-                        color = tint.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (scanning) {
+                            CircularProgressIndicator(
+                                color = tint.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                        Text(
+                            text = if (scanning) "Scanning..." else "Scan the sky",
+                            color = tint.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -173,19 +213,19 @@ fun HomeScreen(
             data class QuickTile(
                 val title: String,
                 val icon: ImageVector,
-                val coverKey: String?,
-                val fallbackTrackId: String?,
+                val coverKeys: List<String>,
+                val fallbackTrackIds: List<String>,
                 val playIds: List<String>,
                 val route: DesktopRoute,
             )
 
             val tiles = buildList {
-                add(QuickTile("Liked Songs", Icons.Default.Favorite, "@liked", likedIds.firstOrNull(), likedIds, DesktopRoute.LikedSongs))
-                add(QuickTile("All Songs", Icons.Default.MusicNote, "@all", allIds.firstOrNull(), allIds, DesktopRoute.AllSongs))
-                add(QuickTile("Recently Played", Icons.Default.History, "@recent", recentIds.firstOrNull(), recentIds, DesktopRoute.RecentSongs))
+                add(QuickTile("Liked Songs", Icons.Default.Favorite, listOf("@liked", "liked", "Liked Songs"), likedIds, likedIds, DesktopRoute.LikedSongs))
+                add(QuickTile("All Songs", Icons.Default.MusicNote, listOf("@all", "all", "All Songs"), allIds, allIds, DesktopRoute.AllSongs))
+                add(QuickTile("Recently Played", Icons.Default.History, listOf("@recent", "recent", "Recently Played"), recentIds, recentIds, DesktopRoute.RecentSongs))
                 constellations.take(3).forEach { pl ->
                     val plIds = pl.songs.mapNotNull { tracksByRef[it.ref]?.id }
-                    add(QuickTile(pl.name, Icons.AutoMirrored.Filled.QueueMusic, pl.id, plIds.firstOrNull(), plIds, DesktopRoute.PlaylistDetail(pl.id)))
+                    add(QuickTile(pl.name, Icons.AutoMirrored.Filled.QueueMusic, listOf(pl.id, pl.name), plIds, plIds, DesktopRoute.PlaylistDetail(pl.id)))
                 }
             }
 
@@ -199,8 +239,8 @@ fun HomeScreen(
                             QuickAccessTile(
                                 title = tile.title,
                                 icon = tile.icon,
-                                coverKey = tile.coverKey,
-                                fallbackTrackId = tile.fallbackTrackId,
+                                coverKeys = tile.coverKeys,
+                                fallbackTrackIds = tile.fallbackTrackIds,
                                 canPlay = tile.playIds.isNotEmpty(),
                                 onOpen = { onNavigate(tile.route) },
                                 onPlay = {
@@ -224,7 +264,7 @@ fun HomeScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(constellations, key = { it.id }) { pl ->
                             val plIds = remember(pl, tracksByRef) { pl.songs.mapNotNull { tracksByRef[it.ref]?.id } }
-                            val cover = rememberPlaylistCover(pl.id, plIds.firstOrNull())
+                            val cover = rememberPlaylistCover(listOf(pl.id, pl.name), plIds)
                             val songWord = if (pl.songs.size == 1) "song" else "songs"
                             SpotifyShelfCard(
                                 title = pl.name,
@@ -246,7 +286,7 @@ fun HomeScreen(
             ShelfSection(title = "Built-in") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     item("builtin-all") {
-                        val cover = rememberPlaylistCover("@all", allIds.firstOrNull())
+                        val cover = rememberPlaylistCover(listOf("@all", "all", "All Songs"), allIds)
                         SpotifyShelfCard(
                             title = "All Songs",
                             subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
@@ -259,7 +299,7 @@ fun HomeScreen(
                     }
                     if (unsortedPl != null) {
                         item("builtin-unsorted") {
-                            val cover = rememberPlaylistCover(unsortedPl.id, unsortedIds.firstOrNull())
+                            val cover = rememberPlaylistCover(listOf(unsortedPl.id, unsortedPl.name), unsortedIds)
                             val songWord = if (unsortedIds.size == 1) "song" else "songs"
                             SpotifyShelfCard(
                                 title = "Unsorted",
@@ -273,7 +313,7 @@ fun HomeScreen(
                         }
                     }
                     item("builtin-liked") {
-                        val cover = rememberPlaylistCover("@liked", likedIds.firstOrNull())
+                        val cover = rememberPlaylistCover(listOf("@liked", "liked", "Liked Songs"), likedIds)
                         SpotifyShelfCard(
                             title = "Liked Songs",
                             subtitle = "${likedIds.size} liked",
@@ -285,7 +325,7 @@ fun HomeScreen(
                         )
                     }
                     item("builtin-recent") {
-                        val cover = rememberPlaylistCover("@recent", recentIds.firstOrNull())
+                        val cover = rememberPlaylistCover(listOf("@recent", "recent", "Recently Played"), recentIds)
                         SpotifyShelfCard(
                             title = "Recently Played",
                             subtitle = "${recentIds.size} ${if (recentIds.size == 1) "track" else "tracks"}",
@@ -314,7 +354,7 @@ fun HomeScreen(
                                 }
                             }
                             val artistIds = remember(artistTracks) { artistTracks.map { it.id } }
-                            val cover = rememberTrackCover(artistIds.firstOrNull())
+                            val cover = rememberPlaylistCover(emptyList(), artistIds)
                             val songWord = if (artist.count == 1) "song" else "songs"
                             SpotifyShelfCard(
                                 title = artist.name,
@@ -474,15 +514,15 @@ private fun ShelfSection(
 private fun QuickAccessTile(
     title: String,
     icon: ImageVector,
-    coverKey: String?,
-    fallbackTrackId: String?,
+    coverKeys: List<String>,
+    fallbackTrackIds: List<String>,
     canPlay: Boolean,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tint = LocalDesktopTint.current
-    val cover = rememberPlaylistCover(coverKey, fallbackTrackId)
+    val cover = rememberPlaylistCover(coverKeys, fallbackTrackIds)
     val cardInteraction = remember { MutableInteractionSource() }
     val cardHovered by cardInteraction.collectIsHoveredAsState()
     val btnInteraction = remember { MutableInteractionSource() }

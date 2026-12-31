@@ -224,7 +224,7 @@ class DesktopAppState(
     private val _recentSearches = MutableStateFlow(loadRecentSearches())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
-    private val _scanning = MutableStateFlow(false)
+    private val _scanning = MutableStateFlow(true)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
 
     private val _moonPhase = MutableStateFlow(MoonPhase.now())
@@ -272,6 +272,9 @@ class DesktopAppState(
 
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
+    private val bannerLock = Any()
+    private var bannerJob: kotlinx.coroutines.Job? = null
+    private var bannerToken: Long = 0L
 
     // Navigation & Shell State
     private val backHistory = ArrayList<DesktopRoute>()
@@ -340,8 +343,15 @@ class DesktopAppState(
             }
         }
         startWatchingRoot(File(settings.value.libraryRoot))
-        if (settings.value.downloaderEnabled) refreshTools()
-        rescanLibrary()
+        if (settings.value.downloaderEnabled) {
+            refreshTools()
+            scope.launch(Dispatchers.IO) {
+                if (toolManager.updateYtDlpIfDue(appDataDir)) {
+                    withContext(Dispatchers.Main) { refreshTools() }
+                }
+            }
+        }
+        rescanLibrary(force = true)
         loadYtmHomeShelves()
         startPodcastPollingLoop()
         evaluateStartupDialogs()
@@ -411,8 +421,25 @@ class DesktopAppState(
         _fullscreenNowPlaying.value = enabled
     }
 
-    fun showBanner(message: String?) {
-        _bannerMessage.value = message
+    fun showBanner(message: String?, durationMs: Long = 3500L) {
+        val token: Long
+        synchronized(bannerLock) {
+            bannerJob?.cancel()
+            token = ++bannerToken
+            _bannerMessage.value = message
+            if (message != null && durationMs > 0L) {
+                bannerJob = scope.launch {
+                    delay(durationMs)
+                    synchronized(bannerLock) {
+                        if (bannerToken == token && _bannerMessage.value == message) {
+                            _bannerMessage.value = null
+                        }
+                    }
+                }
+            } else {
+                bannerJob = null
+            }
+        }
     }
 
     // ---- YTM Online Search, Streaming, Auth & Radio ----------------------------------------------
@@ -614,6 +641,7 @@ class DesktopAppState(
             val ok = toolManager.updateYtDlp(nightly = true)
             withContext(Dispatchers.Main) {
                 _toolInstalling.value = null
+                if (ok) refreshTools()
                 showBanner(if (ok) "yt-dlp updated" else "yt-dlp update failed")
             }
         }
@@ -945,8 +973,18 @@ class DesktopAppState(
 
     fun clearPlaylistCover(key: String) {
         scope.launch(Dispatchers.IO) {
-            playlistCovers.clear(key)
-            CoverImageCache.invalidatePlaylist(key)
+            val matching = _playlists.value.firstOrNull { it.id == key || it.name == key }
+            val keysToClear = buildList {
+                add(key)
+                if (matching != null) {
+                    add(matching.id)
+                    add(matching.name)
+                }
+            }.distinct()
+            for (k in keysToClear) {
+                playlistCovers.clear(k)
+                CoverImageCache.invalidatePlaylist(k)
+            }
             withContext(Dispatchers.Main) {
                 refreshPlaylistsOnly()
                 showBanner("Reset playlist cover")
@@ -983,7 +1021,7 @@ class DesktopAppState(
         scope.launch(Dispatchers.IO) {
             songEdits.set(File(track.id), title, artist, album)
             withContext(Dispatchers.Main) {
-                rescanLibrary()
+                rescanLibrary(force = true)
                 showBanner("Updated metadata for ${title.ifBlank { track.title }}")
             }
         }
@@ -993,7 +1031,7 @@ class DesktopAppState(
         scope.launch(Dispatchers.IO) {
             songEdits.clear(File(track.id))
             withContext(Dispatchers.Main) {
-                rescanLibrary()
+                rescanLibrary(force = true)
                 showBanner("Reset metadata to file tags")
             }
         }
@@ -1029,7 +1067,7 @@ class DesktopAppState(
                 songLibrary.removeSongEverywhere(track.ref)
                 songEdits.clear(file, fallbackLegacyKey = preLegacyKey)
                 withContext(Dispatchers.Main) {
-                    rescanLibrary()
+                    rescanLibrary(force = true)
                     showBanner("Moved \"${track.title}\" to Recycle Bin")
                 }
             } else {
@@ -1206,7 +1244,7 @@ class DesktopAppState(
             CoverImageCache.clear()
             refreshTools()
             startWatchingRoot(newRoot)
-            rescanLibrary()
+            rescanLibrary(force = true)
             scope.launch(Dispatchers.IO) { lanSyncManager.updateLibraryRoot(newRoot) }
         }
         if (updated.downloaderEnabled && !prev.downloaderEnabled) {
@@ -1532,25 +1570,37 @@ class DesktopAppState(
         evaluateStartupDialogs()
     }
 
-    fun rescanLibrary() {
-        if (_scanning.value) return
+    private val scanGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun rescanLibrary(force: Boolean = false) {
+        if (!force && _scanning.value && scanGeneration.get() > 0L) return
+        val gen = scanGeneration.incrementAndGet()
         _scanning.value = true
         _moonPhase.value = MoonPhase.now()
         val root = File(settings.value.libraryRoot)
         val cacheFile = File(appDataDir, "library-cache.json")
         scope.launch {
-            val (scannedTracks, scannedPlaylists) = withContext(Dispatchers.IO) {
-                songMemory.load()
-                val scanner = LibraryScanner(root, cacheFile)
-                val t = scanner.scan()
-                val p = songLibrary.readPlaylists()
-                t to p
+            try {
+                val (scannedTracks, scannedPlaylists) = withContext(Dispatchers.IO) {
+                    songMemory.load()
+                    val scanner = LibraryScanner(root, cacheFile)
+                    val t = scanner.scan()
+                    val p = songLibrary.readPlaylists()
+                    t to p
+                }
+                if (scanGeneration.get() == gen) {
+                    _tracks.value = scannedTracks
+                    _playlists.value = scannedPlaylists
+                    refreshMemoryFlows()
+                    controller.setLibrary(scannedTracks)
+                    CoverImageCache.clearNegativeEntries()
+                    CoverImageCache.bumpRevision()
+                }
+            } finally {
+                if (scanGeneration.get() == gen) {
+                    _scanning.value = false
+                }
             }
-            _tracks.value = scannedTracks
-            _playlists.value = scannedPlaylists
-            refreshMemoryFlows()
-            controller.setLibrary(scannedTracks)
-            _scanning.value = false
         }
     }
 
@@ -1606,25 +1656,32 @@ class DesktopAppState(
         }
     }
 
-    /** Fast, non-blocking UI teardown executed before hiding the window so close feels instantaneous. */
+    /** Fast, non-blocking audio mute executed on close before disposing the window. */
     fun prepareImmediateClose() {
-        backend.setVolume(0f)
-        tray.uninstall()
+        try {
+            backend.setVolume(0f)
+        } catch (_: Exception) {
+        }
     }
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
-        val cur = settings.value
-        val channels = podcastStore.channels.value.map {
-            SettingsMirror.ChannelEntry(it.id, it.name, it.auto, it.wifiOnly, it.keep, it.speed)
-        }
-        SettingsMirror.write(File(cur.libraryRoot), cur, channels)
+        synchronized(bannerLock) { bannerJob?.cancel() }
+        // Uninstall tray icon first so it never lingers as a ghost icon if shutdown hits the watchdog.
+        tray.uninstall()
         loudnessWorker.cancelBatch()
-        lanSyncManager.stop()
+        lanSyncManager.stop(asyncMdns = true)
         watcher?.close()
         watcher = null
-        tray.uninstall()
         controller.release()
+        try {
+            val cur = settings.value
+            val channels = podcastStore.channels.value.map {
+                SettingsMirror.ChannelEntry(it.id, it.name, it.auto, it.wifiOnly, it.keep, it.speed)
+            }
+            SettingsMirror.write(File(cur.libraryRoot), cur, channels)
+        } catch (_: Exception) {
+        }
         scope.cancel()
     }
 }

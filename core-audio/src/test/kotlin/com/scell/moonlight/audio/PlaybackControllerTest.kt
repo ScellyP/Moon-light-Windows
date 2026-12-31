@@ -190,4 +190,20 @@ class PlaybackControllerTest {
         assertEquals("2", restored.state.value.currentTrack?.id)
         restored.release()
     }
+
+    @Test
+    fun statusMessagesAutoClear() = runBlocking {
+        val backend = FakeAudioBackend()
+        val controller = PlaybackController(
+            backend = backend,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+        controller.setLibrary(listOf(track("1")))
+        controller.setVolume(0f)
+        controller.play(listOf("1"), "1")
+        assertEquals("Volume is 0", controller.state.value.statusMessage)
+        waitFor(timeoutMs = 5_000L) { controller.state.value.statusMessage == null }
+        assertNull(controller.state.value.statusMessage)
+        controller.release()
+    }
 }

@@ -447,17 +447,27 @@ class FfmpegAudioBackend : AudioBackend {
     override fun release() {
         loadGeneration.incrementAndGet()
         pendingOpeningDecoder?.abort()
-        stateLock.withLock {
+        val lineToUnblock = stateLock.withLock {
             if (released) return
             released = true
             activeDecoder?.abort()
             outgoingDecoder?.abort()
             playing = false
             wakeCondition.signalAll()
+            line
         }
         try {
-            mixerThread?.join(1500L)
+            lineToUnblock?.flush()
+            lineToUnblock?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            mixerThread?.join(300L)
         } catch (_: InterruptedException) {
+        }
+        try {
+            lineToUnblock?.close()
+        } catch (_: Throwable) {
         }
         decodeLock.withLock {
             stateLock.withLock {

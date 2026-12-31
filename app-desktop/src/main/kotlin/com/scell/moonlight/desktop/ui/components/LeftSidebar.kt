@@ -185,8 +185,8 @@ fun LeftSidebar(
             }
             items(constellations, key = { it.id }) { pl ->
                 val selected = activeRoute is DesktopRoute.PlaylistDetail && activeRoute.playlistId == pl.id
-                val firstTrackId = remember(pl, tracksByRef) { pl.songs.firstNotNullOfOrNull { tracksByRef[it.ref]?.id } }
-                val cover = rememberPlaylistCover(pl.id, firstTrackId)
+                val plTrackIds = remember(pl, tracksByRef) { pl.songs.mapNotNull { tracksByRef[it.ref]?.id } }
+                val cover = rememberPlaylistCover(listOf(pl.id, pl.name), plTrackIds)
                 PlaylistRowItem(
                     label = pl.name,
                     subtitle = "${pl.songs.size} ${if (pl.songs.size == 1) "song" else "songs"}",
