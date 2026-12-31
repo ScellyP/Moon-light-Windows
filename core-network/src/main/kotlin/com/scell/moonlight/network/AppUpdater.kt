@@ -219,7 +219,7 @@ object AppUpdater {
 
             val proc = ProcessBuilder(args)
                 .directory(updatesDir)
-                .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                .redirectInput(ProcessBuilder.Redirect.from(File("NUL")))
                 .redirectOutput(ProcessBuilder.Redirect.to(launcherLog))
                 .redirectErrorStream(true)
                 .start()
