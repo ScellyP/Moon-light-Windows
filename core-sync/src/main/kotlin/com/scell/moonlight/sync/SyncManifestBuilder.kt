@@ -93,6 +93,11 @@ class SyncManifestBuilder(
             ?.sortedBy { it.name }
             ?.forEach { f -> sb.append("d:").append(f.name).append('\n') }
 
+        val deletedSongsFile = File(playlistsDir, ".deleted-songs.json")
+        if (deletedSongsFile.isFile) {
+            sb.append("ds:").append(deletedSongsFile.length()).append(':').append(deletedSongsFile.lastModified()).append('\n')
+        }
+
         for (sub in ALLOWED_AUDIO_ROOTS) {
             val dir = File(libraryRoot, sub)
             if (!dir.isDirectory) continue
@@ -146,6 +151,10 @@ class SyncManifestBuilder(
 
         val activeIds = playlists.mapTo(HashSet()) { it.id }
         val deletedPlaylists = collectDeletedTombstones(activeIds)
+        val deletedSongs = songLibrary.readDeletedSongs().entries
+            .filter { MoonlightRefs.isSafeRef(it.key) && it.value > 0L }
+            .sortedBy { it.key }
+            .map { (ref, ts) -> SyncDeletedSong(ref = ref, deletedAtMs = ts) }
         val audioFiles = collectReferencedAudioFiles(referencedRefs)
 
         return SyncManifest(
@@ -156,6 +165,7 @@ class SyncManifestBuilder(
             audioFiles = audioFiles,
             playlists = playlists,
             deletedPlaylists = deletedPlaylists,
+            deletedSongs = deletedSongs,
         )
     }
 

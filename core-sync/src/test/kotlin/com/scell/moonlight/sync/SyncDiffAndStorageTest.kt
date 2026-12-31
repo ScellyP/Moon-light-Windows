@@ -179,6 +179,116 @@ class SyncDiffAndStorageTest {
         }
     }
 
+    @Test
+    fun deletedSongsAreRecordedAndNeverResentAfterFirstSync() {
+        val root = Files.createTempDirectory("moonlight-sync-delsongs-").toFile()
+        val syncDir = Files.createTempDirectory("moonlight-sync-delsongs-dir-").toFile()
+        try {
+            val lib = SongLibrary(root)
+            val audioA = File(root, "Songs/A.mp3").apply { parentFile.mkdirs(); writeText("aaa") }
+            val audioB = File(root, "Songs/B.mp3").apply { parentFile.mkdirs(); writeText("bbb") }
+
+            val plJson = JSONObject()
+                .put("format", "moonlight-playlist")
+                .put("version", 1)
+                .put("id", "pl-mix")
+                .put("name", "Mix")
+                .put("updatedAt", "2026-12-13T20:00:00+0000")
+                .put(
+                    "songs",
+                    JSONArray()
+                        .put(JSONObject().put("ref", "Songs/A.mp3").put("title", "A"))
+                        .put(JSONObject().put("ref", "Songs/B.mp3").put("title", "B")),
+                )
+                .toString(2)
+            assertTrue(lib.save(JSONObject(plJson), overwrite = true, preserveUpdatedAt = true))
+
+            val builder = SyncManifestBuilder(root, syncDir)
+            val stampBefore = builder.computeSyncStamp()
+
+            // Recording deleted song removes it from playlists and updates manifest & syncStamp
+            val applier = SyncStorageApplier(root)
+            val delRes = applier.applyDeleted(
+                SyncDeletedApplyRequest(
+                    deletedSongs = listOf(
+                        SyncDeletedSong("Songs/A.mp3", 5000L),
+                        SyncDeletedSong("../evil.mp3", 5000L),
+                    ),
+                ),
+            )
+            assertEquals(1, delRes.recordedDeletedSongs)
+            assertEquals(1, delRes.removedSongRefs)
+            assertTrue(audioA.isFile) // audio files on PC disk are never deleted
+            assertTrue(audioB.isFile)
+
+            val savedPl = lib.readPlaylists().single()
+            assertEquals(listOf("Songs/B.mp3"), savedPl.songs.map { it.ref })
+            val manifestAfter = builder.build(SyncDeviceInfo("pc-1", "PC"))
+            assertEquals(listOf("Songs/A.mp3"), manifestAfter.deletedSongs.map { it.ref })
+            assertEquals(listOf("Songs/B.mp3"), manifestAfter.audioFiles.map { it.ref })
+            assertTrue(builder.computeSyncStamp() != stampBefore)
+
+            // Re-adding clears tombstone (even when song is already present in playlist)
+            assertTrue(lib.addSong("Mix", "Songs/A.mp3", "A"))
+            assertTrue(lib.readDeletedSongs().isEmpty())
+            assertTrue(lib.recordDeletedSong("Songs/A.mp3", 6000L))
+            assertTrue(lib.addSong("Mix", "Songs/A.mp3", "A"))
+            assertTrue(lib.readDeletedSongs().isEmpty())
+
+            // clearedDeletedSongs clears stale tombstones unless simultaneously re-deleted in the same request
+            assertTrue(lib.recordDeletedSong("Songs/A.mp3", 7000L))
+            assertTrue(lib.recordDeletedSong("Songs/B.mp3", 7000L))
+            val clearRes = applier.applyDeleted(
+                SyncDeletedApplyRequest(
+                    deletedSongs = listOf(SyncDeletedSong("Songs/B.mp3", 8000L)),
+                    clearedDeletedSongs = listOf("Songs/A.mp3", "Songs/B.mp3", "../evil.mp3"),
+                ),
+            )
+            assertEquals(1, clearRes.clearedDeletedSongs)
+            assertEquals(setOf("Songs/B.mp3"), lib.readDeletedSongs().keys)
+
+            // Diff engine: on 1st sync (baseline == null) deletedSongs does NOT suppress transfers;
+            // after 1st sync (baseline != null) deletedSongs suppresses both pullAudio and pushAudio.
+            val local = SyncManifest(
+                deviceId = "pc-1",
+                deviceName = "PC",
+                generatedAtMs = 1000L,
+                audioFiles = listOf(
+                    SyncAudioEntry("Songs/A.mp3", 10, 100L, "sha-a"),
+                    SyncAudioEntry("Songs/B.mp3", 20, 100L, "sha-b"),
+                ),
+                playlists = listOf(SyncPlaylistEntry("pl-mix", "Mix", 1000L, "", "hash-1", plJson)),
+                deletedSongs = listOf(SyncDeletedSong("Songs/A.mp3", 5000L)),
+            )
+            val remote = SyncManifest(
+                deviceId = "android-1",
+                deviceName = "Phone",
+                generatedAtMs = 1000L,
+                audioFiles = listOf(SyncAudioEntry("Songs/B.mp3", 20, 100L, "sha-b")),
+                playlists = listOf(SyncPlaylistEntry("pl-mix", "Mix", 1000L, "", "hash-1", plJson)),
+            )
+            val firstPlan = SyncDiffEngine.computePlan(local, remote, baseline = null)
+            assertEquals(listOf("Songs/A.mp3"), firstPlan.pushAudio.map { it.ref })
+
+            val baseline = SyncDeviceBaseline(deviceId = "android-1", lastSyncAtMs = 900L, playlistHashesById = mapOf("pl-mix" to "hash-1"))
+            val postFirstPlan = SyncDiffEngine.computePlan(local, remote, baseline = baseline)
+            assertTrue(postFirstPlan.pushAudio.isEmpty())
+            assertTrue(postFirstPlan.pullAudio.isEmpty())
+
+            // Conflict merge excludes deleted song refs
+            val merged = JSONObject(
+                SyncDiffEngine.mergePlaylistJson(plJson, plJson, excludedRefs = setOf("Songs/A.mp3")),
+            )
+            val mergedRefs = (0 until merged.getJSONArray("songs").length()).map {
+                merged.getJSONArray("songs").getJSONObject(it).getString("ref")
+            }
+            assertEquals(listOf("Songs/B.mp3"), mergedRefs)
+        } finally {
+            root.deleteRecursively()
+            syncDir.deleteRecursively()
+        }
+    }
+
     private fun playlistJson(id: String, name: String, updatedAt: String, ref: String): String =
         JSONObject()
             .put("format", "moonlight-playlist")

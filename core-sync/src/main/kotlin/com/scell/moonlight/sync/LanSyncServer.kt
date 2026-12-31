@@ -325,6 +325,35 @@ class LanSyncServer(
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Cover transfers are disabled"))
                 }
 
+                post("/api/v1/deleted") {
+                    val peer = requirePeer(call) ?: return@post
+                    val req = try {
+                        call.receive<SyncDeletedApplyRequest>()
+                    } catch (_: Exception) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid deleted items payload"))
+                        return@post
+                    }
+                    activeConnections.incrementAndGet()
+                    try {
+                        val response = withContext(Dispatchers.IO) {
+                            storageApplier.applyDeleted(req)
+                        }
+                        authStore.markSynced(peer.deviceId)
+                        if (response.removedSongRefs > 0 || response.deletedPlaylists > 0) {
+                            onLibraryChanged()
+                        }
+                        if (response.recordedDeletedSongs > 0 || response.deletedPlaylists > 0 || response.clearedDeletedSongs > 0) {
+                            onSyncActivity(
+                                "Applied deletions from ${peer.deviceName} " +
+                                    "(${response.recordedDeletedSongs} song(s), ${response.deletedPlaylists} playlist(s))",
+                            )
+                        }
+                        call.respond(HttpStatusCode.OK, response)
+                    } finally {
+                        activeConnections.decrementAndGet()
+                    }
+                }
+
                 post("/api/v1/metadata") {
                     val peer = requirePeer(call) ?: return@post
                     val req = try {

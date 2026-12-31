@@ -96,6 +96,100 @@ class SongLibrary(
 
     private fun fileOf(id: String) = File(playlistsDir, "$id.json")
 
+    private fun deletedSongsFile() = File(playlistsDir, ".deleted-songs.json")
+
+    /** Reads deleted-song tombstones (`ref -> deletedAtMs`) persisted next to the playlist manifests. */
+    @Synchronized
+    fun readDeletedSongs(): Map<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        for (candidate in listOf(deletedSongsFile(), File(deletedSongsFile().path + ".bak"))) {
+            if (!candidate.isFile || candidate.length() !in 1..MAX_MANIFEST_BYTES) continue
+            try {
+                val obj = JSONObject(candidate.readText(Charsets.UTF_8))
+                for (key in obj.keys()) {
+                    if (!isSafeRef(key)) continue
+                    val ts = obj.optLong(key, 0L)
+                    if (ts > 0L) out[key] = ts
+                }
+                return out
+            } catch (_: Exception) {
+            }
+        }
+        return out
+    }
+
+    private fun writeDeletedSongs(map: Map<String, Long>): Boolean {
+        return try {
+            playlistsDir.mkdirs()
+            val target = deletedSongsFile()
+            if (target.isFile && target.length() > 0L) {
+                try {
+                    target.copyTo(File(target.path + ".bak"), overwrite = true)
+                } catch (_: Exception) {
+                }
+            }
+            val obj = JSONObject()
+            for (k in map.keys.sorted()) {
+                val ts = map[k] ?: continue
+                if (isSafeRef(k) && ts > 0L) obj.put(k, ts)
+            }
+            val text = obj.toString(2)
+            val tmp = File(target.path + ".tmp")
+            tmp.writeText(text, Charsets.UTF_8)
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: Exception) {
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    target.writeText(text, Charsets.UTF_8)
+                    tmp.delete()
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
+    fun recordDeletedSong(ref: String, deletedAtMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isSafeRef(ref) || deletedAtMs <= 0L) return false
+        val current = readDeletedSongs().toMutableMap()
+        val prev = current[ref] ?: 0L
+        if (deletedAtMs <= prev) return false
+        current[ref] = deletedAtMs
+        return writeDeletedSongs(current)
+    }
+
+    @Synchronized
+    fun recordDeletedSongs(entries: Map<String, Long>): Int {
+        if (entries.isEmpty()) return 0
+        val current = readDeletedSongs().toMutableMap()
+        var recorded = 0
+        for ((ref, ts) in entries) {
+            if (!isSafeRef(ref) || ts <= 0L) continue
+            val prev = current[ref] ?: 0L
+            if (ts > prev) {
+                current[ref] = ts
+                recorded++
+            }
+        }
+        if (recorded > 0 && !writeDeletedSongs(current)) return 0
+        return recorded
+    }
+
+    @Synchronized
+    fun clearDeletedSong(ref: String): Boolean {
+        if (!isSafeRef(ref)) return false
+        val current = readDeletedSongs().toMutableMap()
+        if (current.remove(ref) == null) return false
+        return writeDeletedSongs(current)
+    }
+
     private fun parse(f: File): JSONObject? = try {
         if (!f.isFile || f.length() > MAX_MANIFEST_BYTES) null
         else JSONObject(f.readText(Charsets.UTF_8)).takeIf {
@@ -491,12 +585,16 @@ class SongLibrary(
             changed = true
         }
         if (!changed) {
+            clearDeletedSong(ref)
             if (!isUnsortedName(name)) removeSong(UNSORTED_PLAYLIST, ref)
             return true
         }
         val ok = save(m, overwrite = true)
-        if (ok && !isUnsortedName(name)) {
-            removeSong(UNSORTED_PLAYLIST, ref)
+        if (ok) {
+            clearDeletedSong(ref)
+            if (!isUnsortedName(name)) {
+                removeSong(UNSORTED_PLAYLIST, ref)
+            }
         }
         return ok
     }
@@ -528,7 +626,11 @@ class SongLibrary(
     }
 
     @Synchronized
-    fun removeSongEverywhere(ref: String): Int {
+    fun removeSongEverywhere(
+        ref: String,
+        recordDeletion: Boolean = true,
+        deletedAtMs: Long = System.currentTimeMillis(),
+    ): Int {
         var changedFiles = 0
         for (m in readAll()) {
             var changed = false
@@ -551,6 +653,9 @@ class SongLibrary(
             m.put("songs", kept)
             if (ex != null) m.put("excluded", keptEx)
             if (save(m, overwrite = true)) changedFiles++
+        }
+        if (recordDeletion && isSafeRef(ref)) {
+            recordDeletedSong(ref, deletedAtMs)
         }
         return changedFiles
     }

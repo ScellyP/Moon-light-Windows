@@ -182,6 +182,49 @@ class LanSyncServerIntegrationTest {
             assertEquals(200, baselineRes.status)
             assertEquals("My Phone", authStore.listPairedDevices().first().deviceName)
 
+            // 6b. POST /api/v1/deleted requires auth, records deleted song tombstones, and removes ref from playlists
+            assertEquals(401, request("POST", "$base/api/v1/deleted", bodyBytes = "{}".toByteArray()).status)
+            val deletedHttp = request(
+                method = "POST",
+                url = "$base/api/v1/deleted",
+                token = token,
+                bodyBytes = json.encodeToString(
+                    SyncDeletedApplyRequest(
+                        deletedSongs = listOf(SyncDeletedSong("Songs/Drive.mp3", 3000L)),
+                    ),
+                ).toByteArray(),
+            )
+            assertEquals(200, deletedHttp.status)
+            val deletedResp = json.decodeFromString<SyncDeletedApplyResponse>(deletedHttp.body)
+            assertEquals(1, deletedResp.recordedDeletedSongs)
+            assertEquals(1, deletedResp.removedSongRefs)
+            assertTrue(File(libRoot, "Songs/Drive.mp3").isFile)
+
+            val manifestAfterDelRes = request("GET", "$base/api/v1/manifest", token = token)
+            assertEquals(200, manifestAfterDelRes.status)
+            val manifestAfterDel = json.decodeFromString<SyncManifest>(manifestAfterDelRes.body)
+            assertEquals(listOf("Songs/Drive.mp3"), manifestAfterDel.deletedSongs.map { it.ref })
+            assertTrue(manifestAfterDel.audioFiles.isEmpty())
+
+            // 6c. clearedDeletedSongs clears the tombstone when the peer re-adds the song
+            val clearHttp = request(
+                method = "POST",
+                url = "$base/api/v1/deleted",
+                token = token,
+                bodyBytes = json.encodeToString(
+                    SyncDeletedApplyRequest(
+                        clearedDeletedSongs = listOf("Songs/Drive.mp3", "../evil.mp3"),
+                    ),
+                ).toByteArray(),
+            )
+            assertEquals(200, clearHttp.status)
+            val clearResp = json.decodeFromString<SyncDeletedApplyResponse>(clearHttp.body)
+            assertEquals(1, clearResp.clearedDeletedSongs)
+            val manifestAfterClearRes = request("GET", "$base/api/v1/manifest", token = token)
+            assertEquals(200, manifestAfterClearRes.status)
+            val manifestAfterClear = json.decodeFromString<SyncManifest>(manifestAfterClearRes.body)
+            assertTrue(manifestAfterClear.deletedSongs.isEmpty())
+
             // 7. Delete playlist via /api/v1/metadata and verify tombstone appears without deleting audio
             val metaDel = request(
                 method = "POST",

@@ -89,6 +89,7 @@ class DesktopAppState(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val released = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val scanGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private val appDataDir = SettingsStore.appDataDir()
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -1569,8 +1570,6 @@ class DesktopAppState(
         _pendingCrashReport.value = null
         evaluateStartupDialogs()
     }
-
-    private val scanGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun rescanLibrary(force: Boolean = false) {
         if (!force && _scanning.value && scanGeneration.get() > 0L) return

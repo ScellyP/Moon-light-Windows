@@ -176,9 +176,58 @@ class SyncStorageApplier(
         return snap
     }
 
+    /**
+     * Records deleted-song tombstones and removes those refs from local playlists (and soft-deletes
+     * any tombstoned playlists) before song transfers run. Audio files on disk are never deleted.
+     */
+    @Synchronized
+    fun applyDeleted(req: SyncDeletedApplyRequest): SyncDeletedApplyResponse {
+        if (req.deletedSongs.isEmpty() && req.deletedPlaylistIds.isEmpty() && req.clearedDeletedSongs.isEmpty()) {
+            return SyncDeletedApplyResponse()
+        }
+        snapshotMetadata()
+        val library = SongLibrary(libraryRoot)
+        val playlistsDir = File(libraryRoot, "playlists")
+
+        val validSongs = LinkedHashMap<String, Long>()
+        for (item in req.deletedSongs) {
+            if (!MoonlightRefs.isSafeRef(item.ref) || item.deletedAtMs <= 0L) continue
+            val prev = validSongs[item.ref] ?: 0L
+            if (item.deletedAtMs > prev) validSongs[item.ref] = item.deletedAtMs
+        }
+        val recordedSongs = library.recordDeletedSongs(validSongs)
+        var removedRefs = 0
+        for (ref in validSongs.keys) {
+            if (library.removeSongEverywhere(ref, recordDeletion = false) > 0) {
+                removedRefs++
+            }
+        }
+
+        var clearedSongs = 0
+        for (ref in req.clearedDeletedSongs) {
+            if (!MoonlightRefs.isSafeRef(ref) || ref in validSongs) continue
+            if (library.clearDeletedSong(ref)) clearedSongs++
+        }
+
+        var deletedPl = 0
+        for (del in req.deletedPlaylistIds) {
+            if (!ID_RE.matches(del.id)) continue
+            val hadPlaylist = File(playlistsDir, "${del.id}.json").exists() ||
+                File(playlistsDir, "${del.id}.json.bak").exists()
+            if (hadPlaylist && library.softDeleteById(del.id)) deletedPl++
+        }
+
+        return SyncDeletedApplyResponse(
+            recordedDeletedSongs = recordedSongs,
+            removedSongRefs = removedRefs,
+            deletedPlaylists = deletedPl,
+            clearedDeletedSongs = clearedSongs,
+        )
+    }
+
     @Synchronized
     fun applyMetadata(req: SyncMetadataApplyRequest): SyncMetadataApplyResponse {
-        if (req.playlists.isEmpty() && req.deletedPlaylistIds.isEmpty()) {
+        if (req.playlists.isEmpty() && req.deletedPlaylistIds.isEmpty() && req.deletedSongs.isEmpty()) {
             cleanupMaintenance()
             return SyncMetadataApplyResponse()
         }
@@ -186,6 +235,14 @@ class SyncStorageApplier(
         val snap = snapshotMetadata()
         val library = SongLibrary(libraryRoot)
         val playlistsDir = File(libraryRoot, "playlists")
+
+        val validSongs = LinkedHashMap<String, Long>()
+        for (item in req.deletedSongs) {
+            if (!MoonlightRefs.isSafeRef(item.ref) || item.deletedAtMs <= 0L) continue
+            val prev = validSongs[item.ref] ?: 0L
+            if (item.deletedAtMs > prev) validSongs[item.ref] = item.deletedAtMs
+        }
+        val recordedSongs = library.recordDeletedSongs(validSongs)
 
         var appliedPl = 0
         for (entry in req.playlists) {
@@ -196,6 +253,10 @@ class SyncStorageApplier(
                 if (library.save(obj, overwrite = true, preserveUpdatedAt = true)) appliedPl++
             } catch (_: Exception) {
             }
+        }
+
+        for (ref in validSongs.keys) {
+            library.removeSongEverywhere(ref, recordDeletion = false)
         }
 
         var deletedPl = 0
@@ -212,6 +273,7 @@ class SyncStorageApplier(
             appliedPlaylists = appliedPl,
             deletedPlaylists = deletedPl,
             trashedAudioFiles = 0,
+            deletedSongsRecorded = recordedSongs,
             snapshotDir = snap.name,
         )
     }

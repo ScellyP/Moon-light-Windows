@@ -82,6 +82,12 @@ data class SyncDeletedPlaylist(
 )
 
 @Serializable
+data class SyncDeletedSong(
+    val ref: String,
+    val deletedAtMs: Long,
+)
+
+@Serializable
 data class SyncLikeEntry(
     val ref: String,
     val likedAtMs: Long,
@@ -142,6 +148,7 @@ data class SyncManifest(
     val playlistCovers: List<SyncCoverEntry> = emptyList(),
     val playlists: List<SyncPlaylistEntry> = emptyList(),
     val deletedPlaylists: List<SyncDeletedPlaylist> = emptyList(),
+    val deletedSongs: List<SyncDeletedSong> = emptyList(),
     val likes: List<SyncLikeEntry> = emptyList(),
     val recents: List<SyncRecentEntry> = emptyList(),
     val songEdits: List<SyncSongEditEntry> = emptyList(),
@@ -174,9 +181,25 @@ data class SyncConflict(
 )
 
 @Serializable
+data class SyncDeletedApplyRequest(
+    val deletedSongs: List<SyncDeletedSong> = emptyList(),
+    val deletedPlaylistIds: List<SyncDeletedPlaylist> = emptyList(),
+    val clearedDeletedSongs: List<String> = emptyList(),
+)
+
+@Serializable
+data class SyncDeletedApplyResponse(
+    val recordedDeletedSongs: Int = 0,
+    val removedSongRefs: Int = 0,
+    val deletedPlaylists: Int = 0,
+    val clearedDeletedSongs: Int = 0,
+)
+
+@Serializable
 data class SyncMetadataApplyRequest(
     val playlists: List<SyncPlaylistEntry> = emptyList(),
     val deletedPlaylistIds: List<SyncDeletedPlaylist> = emptyList(),
+    val deletedSongs: List<SyncDeletedSong> = emptyList(),
     val likes: List<SyncLikeEntry>? = null,
     val recents: List<SyncRecentEntry>? = null,
     val songEdits: List<SyncSongEditEntry>? = null,
@@ -190,6 +213,7 @@ data class SyncMetadataApplyResponse(
     val appliedPlaylists: Int = 0,
     val deletedPlaylists: Int = 0,
     val trashedAudioFiles: Int = 0,
+    val deletedSongsRecorded: Int = 0,
     val snapshotDir: String = "",
 )
 

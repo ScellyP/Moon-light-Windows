@@ -94,6 +94,15 @@ object SyncDiffEngine {
             }
         }
 
+        // After the 1st sync (baseline != null), skip any song recorded as deleted on either device.
+        val deletedSongRefs: Set<String> = if (baseline != null) {
+            (local.deletedSongs + remote.deletedSongs)
+                .filter { MoonlightRefs.isSafeRef(it.ref) }
+                .mapTo(HashSet()) { it.ref }
+        } else {
+            emptySet()
+        }
+
         // Transfer only missing audio files referenced in synced playlists (never delete audio files)
         val referencedRefs = LinkedHashSet<String>()
         for (entry in resultingPlaylists.values) {
@@ -101,7 +110,7 @@ object SyncDiffEngine {
                 val arr = JSONObject(entry.rawJson).optJSONArray("songs") ?: continue
                 for (i in 0 until arr.length()) {
                     val ref = arr.optJSONObject(i)?.optString("ref").orEmpty()
-                    if (MoonlightRefs.isSafeRef(ref)) referencedRefs.add(ref)
+                    if (MoonlightRefs.isSafeRef(ref) && ref !in deletedSongRefs) referencedRefs.add(ref)
                 }
             } catch (_: Exception) {
             }
@@ -157,7 +166,11 @@ object SyncDiffEngine {
      * Losslessly merges two conflicting playlist JSON manifests (union of songs preserving order,
      * union of exclusions, latest metadata/chapters).
      */
-    fun mergePlaylistJson(localRaw: String, remoteRaw: String): String {
+    fun mergePlaylistJson(
+        localRaw: String,
+        remoteRaw: String,
+        excludedRefs: Set<String> = emptySet(),
+    ): String {
         val lObj = JSONObject(localRaw)
         val rObj = JSONObject(remoteRaw)
         val mergedSongs = JSONArray()
@@ -168,7 +181,7 @@ object SyncDiffEngine {
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
                 val ref = item.optString("ref")
-                if (!MoonlightRefs.isSafeRef(ref) || !seenRefs.add(ref)) continue
+                if (!MoonlightRefs.isSafeRef(ref) || ref in excludedRefs || !seenRefs.add(ref)) continue
                 mergedSongs.put(JSONObject(item.toString()))
             }
         }
